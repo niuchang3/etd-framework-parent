@@ -23,7 +23,6 @@ spring:
       type: ${EVENT_KAFKA_LISTENER_TYPE:single} # 使用 Spring Kafka 原生配置切换 single 或 batch 监听模式。
       ack-mode: record # 单条模式逐条确认；批量模式由 Event Server 专用容器工厂覆盖为 BATCH。
     producer:
-      transaction-id-prefix: ${EVENT_KAFKA_TRANSACTION_ID_PREFIX:${spring.application.name}-${random.uuid}-} # 每个实例使用唯一事务前缀，支持消费后原子转发。
       acks: all # 事件转发等待所有同步副本确认，提高发送可靠性。
       key-serializer: org.apache.kafka.common.serialization.StringSerializer # Kafka 消息键序列化器。
       value-serializer: org.apache.kafka.common.serialization.StringSerializer # Kafka 消息体序列化器。

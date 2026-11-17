@@ -18,6 +18,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 /**
  * @author Young  经验
@@ -28,6 +30,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @ComponentScan({"org.etd.framework.starter.mybaits.*", "com.baomidou.mybatisplus.core.mapper"})
 @EnableConfigurationProperties(value = EtdMyBatisPlusProperties.class)
+@EnableTransactionManagement(order = Ordered.LOWEST_PRECEDENCE - 200)
 public class MybatisConfig {
 
     private final EtdMyBatisPlusProperties properties;

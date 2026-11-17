@@ -1,3 +1,8 @@
+spring:
+  kafka:
+    producer:
+      transaction-id-prefix: ${EVENT_KAFKA_TRANSACTION_ID_PREFIX:${spring.application.name}-${random.uuid}-} # Event Server 专用事务前缀，支持消费后原子转发投递任务。
+
 etd:
   event:
     bus:
