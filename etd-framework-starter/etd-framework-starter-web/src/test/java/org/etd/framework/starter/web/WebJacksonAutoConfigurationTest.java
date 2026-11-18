@@ -96,4 +96,37 @@ class WebJacksonAutoConfigurationTest {
             assertThat(nullJson).isEqualTo("null");
         });
     }
+
+    /** 验证反序列化支持 yyyy-MM-dd HH:mm:ss、ISO 格式以及时间戳到 Instant 等时间类型。 */
+    @Test
+    void shouldDeserializeFormattedTimePoints() {
+        AutoConfigurations configurations = AutoConfigurations.of(JacksonAutoConfiguration.class, WebJacksonConfig.class);
+        ApplicationContextRunner runner = new ApplicationContextRunner().withConfiguration(configurations);
+        runner.run(context -> {
+            ObjectMapper mapper = context.getBean(ObjectMapper.class);
+
+            // 1. 反序列化 yyyy-MM-dd HH:mm:ss 格式到 Instant（默认东八区）
+            Instant instantFromFormatted = mapper.readValue("\"2026-11-18 08:45:30\"", Instant.class);
+            assertThat(instantFromFormatted).isEqualTo(Instant.parse("2026-11-18T00:45:30Z"));
+
+            // 2. 反序列化 ISO 8601 带时区格式到 Instant
+            Instant instantFromIsoUtc = mapper.readValue("\"2026-11-18T08:45:30Z\"", Instant.class);
+            assertThat(instantFromIsoUtc).isEqualTo(Instant.parse("2026-11-18T08:45:30Z"));
+
+            Instant instantFromIsoOffset = mapper.readValue("\"2026-11-18T08:45:30+08:00\"", Instant.class);
+            assertThat(instantFromIsoOffset).isEqualTo(Instant.parse("2026-11-18T00:45:30Z"));
+
+            // 3. 反序列化时间戳到 Instant
+            Instant instantFromEpoch = mapper.readValue("1763426730000", Instant.class);
+            assertThat(instantFromEpoch.toEpochMilli()).isEqualTo(1763426730000L);
+
+            // 4. 反序列化 yyyy-MM-dd HH:mm:ss 到 LocalDateTime
+            LocalDateTime localDateTime = mapper.readValue("\"2026-11-18 08:45:30\"", LocalDateTime.class);
+            assertThat(localDateTime).isEqualTo(LocalDateTime.of(2026, 11, 18, 8, 45, 30));
+
+            // 5. 反序列化 yyyy-MM-dd HH:mm:ss 到 Date
+            Date date = mapper.readValue("\"2026-11-18 08:45:30\"", Date.class);
+            assertThat(date.toInstant()).isEqualTo(Instant.parse("2026-11-18T00:45:30Z"));
+        });
+    }
 }

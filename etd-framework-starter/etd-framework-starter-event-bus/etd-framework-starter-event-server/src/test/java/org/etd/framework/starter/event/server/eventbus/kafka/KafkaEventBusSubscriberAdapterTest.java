@@ -90,6 +90,25 @@ class KafkaEventBusSubscriberAdapterTest {
                 .isEqualTo("eventBatchKafkaListenerContainerFactory");
     }
 
+    @Test
+    void shouldConsumeMessageWithFormattedDateTime() throws Exception {
+        String messageJson = """
+                {
+                  "eventId":"event-formatted-1",
+                  "eventType":"upms.user.created",
+                  "eventVersion":1,
+                  "occurredAt":"2026-11-18 08:45:30",
+                  "source":"upms",
+                  "partitionKey":"user-1",
+                  "context":{"trace-id":"trace-formatted"},
+                  "payload":{"userId":1}
+                }
+                """;
+        subscriberAdapter.consumeEvent(messageJson);
+
+        assertThat(traceIdList).contains("trace-formatted");
+    }
+
     private EventMessage createMessage(String eventId, String traceId) {
         return new EventMessage(
                 eventId, "upms.user.created", 1, Instant.now(), "upms", eventId,

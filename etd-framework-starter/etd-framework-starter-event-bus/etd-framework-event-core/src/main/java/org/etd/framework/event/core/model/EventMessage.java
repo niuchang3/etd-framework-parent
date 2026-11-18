@@ -1,6 +1,8 @@
 package org.etd.framework.event.core.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.etd.framework.event.core.codec.EventInstantDeserializer;
 
 import java.time.Instant;
 import java.util.Map;
@@ -15,13 +17,14 @@ import java.util.Objects;
  * @param occurredAt   业务事件发生时间
  * @param source       事件来源应用
  * @param partitionKey Kafka 分区键
- * @param context      事件产生时的安全请求上下文
+ * @param context      事件产生时的安全请求上下文xxx
  * @param payload      JSON 事件主体
  */
 public record EventMessage(
         String eventId,
         String eventType,
         int eventVersion,
+        @JsonDeserialize(using = EventInstantDeserializer.class)
         Instant occurredAt,
         String source,
         String partitionKey,

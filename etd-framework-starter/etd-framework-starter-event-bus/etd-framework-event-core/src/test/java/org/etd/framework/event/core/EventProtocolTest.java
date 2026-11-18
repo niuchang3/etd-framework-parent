@@ -62,4 +62,29 @@ class EventProtocolTest {
         assertThat(message.eventId()).isEqualTo("event-1");
     }
 
+    /**
+     * 验证反序列化支持 yyyy-MM-dd HH:mm:ss 格式的时间。
+     */
+    @Test
+    void shouldDecodeMessageWithFormattedDateTime() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        EventMessageCodec codec = new EventMessageCodec(objectMapper);
+        String messageJson = """
+                {
+                  "eventId":"event-2",
+                  "eventType":"upms.user.created",
+                  "eventVersion":1,
+                  "occurredAt":"2026-11-18 08:45:30",
+                  "source":"upms",
+                  "partitionKey":"user-2",
+                  "context":{},
+                  "payload":{}
+                }
+                """;
+
+        EventMessage message = codec.decode(messageJson);
+
+        assertThat(message.eventId()).isEqualTo("event-2");
+        assertThat(message.occurredAt()).isNotNull();
+    }
 }

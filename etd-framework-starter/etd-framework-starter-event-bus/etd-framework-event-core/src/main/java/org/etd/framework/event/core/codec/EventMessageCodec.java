@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import org.etd.framework.event.core.model.EventMessage;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,10 +22,16 @@ public class EventMessageCodec {
     private final ObjectWriter eventMessageWriter;
 
     public EventMessageCodec(ObjectMapper objectMapper) {
+        ObjectMapper codecMapper = objectMapper.copy();
+        SimpleModule eventTimeModule = new SimpleModule();
+        EventInstantDeserializer instantDeserializer = new EventInstantDeserializer();
+        eventTimeModule.addDeserializer(Instant.class, instantDeserializer);
+        codecMapper.registerModule(eventTimeModule);
+
         // Event Bus 明确忽略未知字段，避免业务应用的全局 Jackson 配置改变协议升级策略。
-        this.eventMessageReader = objectMapper.readerFor(EventMessage.class)
+        this.eventMessageReader = codecMapper.readerFor(EventMessage.class)
                 .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-        this.eventMessageWriter = objectMapper.writerFor(EventMessage.class);
+        this.eventMessageWriter = codecMapper.writerFor(EventMessage.class);
     }
 
     /**
