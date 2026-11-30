@@ -1,0 +1,179 @@
+package org.etd.compliance.engine.core;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import lombok.Getter;
+import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
+import org.etd.compliance.engine.model.RuleEngineSnapshot;
+import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.springframework.stereotype.Component;
+
+/** 第三方 SDK 六端指纹识别与 SemVer 最低合规版本比对器。 */
+@Component
+public class SdkFingerprintMatcher {
+
+    /** 匹配输入依赖列表，返回命中的 SDK 与未命中的未知标识。 */
+    public MatchResult match(String platform, List<String> rawDependencies, RuleEngineSnapshot snapshot) {
+        Map<String, DetectedSdkVO> matchedMap = new LinkedHashMap<String, DetectedSdkVO>();
+        List<String> unknownList = new ArrayList<String>();
+        if (rawDependencies == null || rawDependencies.isEmpty()) {
+            return new MatchResult(new ArrayList<DetectedSdkVO>(), unknownList);
+        }
+        for (String rawItem : rawDependencies) {
+            if (rawItem == null || rawItem.isBlank()) {
+                continue;
+            }
+            ParsedDependency parsed = parseDependency(rawItem.trim());
+            SdkCatalogModel matchedSdk = findSdk(parsed.name, snapshot.getSdks());
+            if (matchedSdk == null) {
+                unknownList.add(parsed.name);
+                continue;
+            }
+            if (!matchedMap.containsKey(matchedSdk.getSdkCode())) {
+                DetectedSdkVO vo = buildDetectedSdk(matchedSdk, platform, parsed);
+                matchedMap.put(matchedSdk.getSdkCode(), vo);
+            }
+        }
+        return new MatchResult(new ArrayList<DetectedSdkVO>(matchedMap.values()), unknownList);
+    }
+
+    private ParsedDependency parseDependency(String rawItem) {
+        int colonIndex = rawItem.lastIndexOf(':');
+        if (colonIndex > 0 && colonIndex < rawItem.length() - 1) {
+            String candidateVersion = rawItem.substring(colonIndex + 1).trim();
+            if (!candidateVersion.isEmpty() && Character.isDigit(candidateVersion.charAt(0))) {
+                return new ParsedDependency(rawItem.substring(0, colonIndex).trim(), candidateVersion);
+            }
+        }
+        int atIndex = rawItem.lastIndexOf('@');
+        if (atIndex > 0 && atIndex < rawItem.length() - 1) {
+            String candidateVersion = rawItem.substring(atIndex + 1).trim();
+            if (!candidateVersion.isEmpty() && Character.isDigit(candidateVersion.charAt(0))) {
+                return new ParsedDependency(rawItem.substring(0, atIndex).trim(), candidateVersion);
+            }
+        }
+        return new ParsedDependency(rawItem, null);
+    }
+
+    private SdkCatalogModel findSdk(String dependencyName, List<SdkCatalogModel> sdks) {
+        String lowerName = dependencyName.toLowerCase(Locale.ROOT);
+        for (SdkCatalogModel sdk : sdks) {
+            if (matchesSdk(lowerName, sdk)) {
+                return sdk;
+            }
+        }
+        return null;
+    }
+
+    private boolean matchesSdk(String lowerName, SdkCatalogModel sdk) {
+        if (lowerName.equals(sdk.getSdkCode().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        Map<String, List<String>> fingerprints = sdk.getFingerprints();
+        if (fingerprints == null || fingerprints.isEmpty()) {
+            return false;
+        }
+        for (List<String> patterns : fingerprints.values()) {
+            if (matchesPatternList(lowerName, patterns)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesPatternList(String lowerName, List<String> patterns) {
+        if (patterns == null) {
+            return false;
+        }
+        for (String pattern : patterns) {
+            if (pattern == null || pattern.isBlank()) {
+                continue;
+            }
+            String lowerPattern = pattern.toLowerCase(Locale.ROOT);
+            if (lowerName.equals(lowerPattern) || lowerName.startsWith(lowerPattern)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private DetectedSdkVO buildDetectedSdk(SdkCatalogModel sdk, String platform, ParsedDependency parsed) {
+        DetectedSdkVO vo = new DetectedSdkVO();
+        vo.setSdkCode(sdk.getSdkCode());
+        vo.setSdkName(sdk.getSdkName());
+        vo.setSdkCategory(sdk.getSdkCategory());
+        vo.setMatchedBy(parsed.name);
+        vo.setDetectedVersion(parsed.version);
+        vo.setAppAdsTxtDomain(sdk.getAppAdsTxtDomain());
+        vo.setSkadnetworkIds(sdk.getSkadnetworkIds());
+        String minVersion = resolveMinVersion(sdk, platform);
+        vo.setMinCompliantVersion(minVersion);
+        if (parsed.version != null && minVersion != null) {
+            vo.setVersionCompliant(compareSemVer(parsed.version, minVersion) >= 0);
+        } else {
+            vo.setVersionCompliant(Boolean.TRUE);
+        }
+        return vo;
+    }
+
+    private String resolveMinVersion(SdkCatalogModel sdk, String platform) {
+        if (sdk.getMinCompliantVersion() == null || platform == null) {
+            return null;
+        }
+        return sdk.getMinCompliantVersion().get(platform.toLowerCase(Locale.ROOT));
+    }
+
+    /** 比较语义化版本号（如 11.2.0 与 10.22.1），返回负数表示 current 低于 required。 */
+    public int compareSemVer(String current, String required) {
+        int[] currentParts = parseVersionParts(current);
+        int[] requiredParts = parseVersionParts(required);
+        int maxLen = Math.max(currentParts.length, requiredParts.length);
+        for (int i = 0; i < maxLen; i++) {
+            int c = i < currentParts.length ? currentParts[i] : 0;
+            int r = i < requiredParts.length ? requiredParts[i] : 0;
+            if (c != r) {
+                return Integer.compare(c, r);
+            }
+        }
+        return 0;
+    }
+
+    private int[] parseVersionParts(String version) {
+        String cleaned = version.replaceAll("[^0-9.]", "");
+        if (cleaned.isEmpty()) {
+            return new int[] { 0 };
+        }
+        String[] tokens = cleaned.split("\\.");
+        int[] parts = new int[tokens.length];
+        for (int i = 0; i < tokens.length; i++) {
+            if (!tokens[i].isEmpty()) {
+                parts[i] = Integer.parseInt(tokens[i]);
+            }
+        }
+        return parts;
+    }
+
+    private static final class ParsedDependency {
+        private final String name;
+        private final String version;
+
+        private ParsedDependency(String name, String version) {
+            this.name = name;
+            this.version = version;
+        }
+    }
+
+    @Getter
+    public static final class MatchResult {
+        private final List<DetectedSdkVO> detectedSdks;
+        private final List<String> unknownDependencies;
+
+        public MatchResult(List<DetectedSdkVO> detectedSdks, List<String> unknownDependencies) {
+            this.detectedSdks = detectedSdks;
+            this.unknownDependencies = unknownDependencies;
+        }
+    }
+}

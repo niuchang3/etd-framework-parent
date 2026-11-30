@@ -1,0 +1,30 @@
+etd:
+  mybatis:
+    fill:
+      enabled: true # 框架填充状态与审计字段。
+    logic-delete:
+      enabled: true # 按实体 @TableLogic 自动排除已删除记录。
+    tenant:
+      enabled: false # 合规规则库与 SDK 目录为平台全局共享数据，不含 tenant_id。
+    data-permission:
+      enabled: false # 合规规则库无组织维度隔离。
+  compliance:
+    probe:
+      connect-timeout-ms: ${COMPLIANCE_PROBE_CONNECT_TIMEOUT_MS:5000} # 在线探测连接超时时间（毫秒）。
+      read-timeout-ms: ${COMPLIANCE_PROBE_READ_TIMEOUT_MS:8000} # 在线探测读取超时时间（毫秒）。
+      max-body-bytes: ${COMPLIANCE_PROBE_MAX_BODY_BYTES:524288} # 探测响应体最大读取字节数（默认 512KB）。
+
+system:
+  security:
+    permissions:
+      ignore:
+        - /actuator/health # 仅健康检查允许匿名。
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health # 仅开放健康端点。
+  endpoint:
+    health:
+      show-details: never # 不向外暴露连接或依赖详情。

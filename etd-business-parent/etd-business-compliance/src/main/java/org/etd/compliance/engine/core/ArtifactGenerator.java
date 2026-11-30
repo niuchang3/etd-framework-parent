@@ -1,0 +1,224 @@
+package org.etd.compliance.engine.core;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
+import org.etd.compliance.engine.controller.vo.ArtifactsBundleVO;
+import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
+import org.etd.compliance.engine.model.RuleEngineSnapshot;
+import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.springframework.stereotype.Component;
+
+/** 基于命中 SDK 元数据动态合并去重生成 4 类商店可用交付物。 */
+@Component
+public class ArtifactGenerator {
+
+    /** 一次性合成 PrivacyInfo.xcprivacy、Data Safety CSV、缺失 SKAN XML 与审核备注模板。 */
+    public ArtifactsBundleVO generate(
+            ScanRequestDTO request,
+            List<DetectedSdkVO> detectedSdks,
+            RuleEngineSnapshot snapshot) {
+        List<SdkCatalogModel> matchedModels = resolveCatalogModels(detectedSdks, snapshot);
+        ArtifactsBundleVO bundle = new ArtifactsBundleVO();
+        bundle.setApplePrivacyManifestXml(buildApplePrivacyManifest(matchedModels));
+        bundle.setGoogleDataSafetyCsv(buildGoogleDataSafetyCsv(request, matchedModels));
+        bundle.setMissingSkAdNetworkXml(buildMissingSkAdNetworkXml(request, matchedModels));
+        bundle.setReviewerNotesText(buildReviewerNotes(request, matchedModels));
+        return bundle;
+    }
+
+    private List<SdkCatalogModel> resolveCatalogModels(
+            List<DetectedSdkVO> detectedSdks, RuleEngineSnapshot snapshot) {
+        List<SdkCatalogModel> result = new ArrayList<SdkCatalogModel>();
+        for (DetectedSdkVO detected : detectedSdks) {
+            SdkCatalogModel model = snapshot.getSdkByCode().get(detected.getSdkCode());
+            if (model != null) {
+                result.add(model);
+            }
+        }
+        return result;
+    }
+
+    private String buildApplePrivacyManifest(List<SdkCatalogModel> sdks) {
+        Map<String, JsonNode> dataTypes = new LinkedHashMap<String, JsonNode>();
+        Map<String, Set<String>> apiReasons = new LinkedHashMap<String, Set<String>>();
+        boolean hasTracking = false;
+
+        for (SdkCatalogModel sdk : sdks) {
+            JsonNode manifest = sdk.getApplePrivacyManifest();
+            if (manifest == null || manifest.isMissingNode()) {
+                continue;
+            }
+            for (JsonNode dt : manifest.path("collectedDataTypes")) {
+                String type = dt.path("type").asText();
+                if (!type.isEmpty()) {
+                    dataTypes.putIfAbsent(type, dt);
+                    if (dt.path("tracking").asBoolean(false)) {
+                        hasTracking = true;
+                    }
+                }
+            }
+            for (JsonNode api : manifest.path("requiredReasonApis")) {
+                String category = api.path("category").asText();
+                if (category.isEmpty()) {
+                    continue;
+                }
+                Set<String> reasons = apiReasons.computeIfAbsent(category, k -> new LinkedHashSet<String>());
+                for (JsonNode reason : api.path("reasons")) {
+                    reasons.add(reason.asText());
+                }
+            }
+        }
+
+        StringBuilder xml = new StringBuilder();
+        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        xml.append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ")
+                .append("\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
+        xml.append("<plist version=\"1.0\">\n<dict>\n");
+        xml.append("  <key>NSPrivacyTracking</key>\n  <").append(hasTracking ? "true" : "false").append("/>\n");
+        xml.append("  <key>NSPrivacyTrackingDomains</key>\n  <array/>\n");
+        appendCollectedDataTypes(xml, dataTypes);
+        appendRequiredReasonApis(xml, apiReasons);
+        xml.append("</dict>\n</plist>\n");
+        return xml.toString();
+    }
+
+    private void appendCollectedDataTypes(StringBuilder xml, Map<String, JsonNode> dataTypes) {
+        xml.append("  <key>NSPrivacyCollectedDataTypes</key>\n  <array>\n");
+        for (JsonNode dt : dataTypes.values()) {
+            xml.append("    <dict>\n");
+            xml.append("      <key>NSPrivacyCollectedDataType</key>\n");
+            xml.append("      <string>").append(dt.path("type").asText()).append("</string>\n");
+            xml.append("      <key>NSPrivacyCollectedDataTypeLinked</key>\n");
+            xml.append("      <").append(dt.path("linked").asBoolean(false) ? "true" : "false").append("/>\n");
+            xml.append("      <key>NSPrivacyCollectedDataTypeTracking</key>\n");
+            xml.append("      <").append(dt.path("tracking").asBoolean(false) ? "true" : "false").append("/>\n");
+            xml.append("      <key>NSPrivacyCollectedDataTypePurposes</key>\n      <array>\n");
+            for (JsonNode purpose : dt.path("purposes")) {
+                xml.append("        <string>").append(purpose.asText()).append("</string>\n");
+            }
+            xml.append("      </array>\n    </dict>\n");
+        }
+        xml.append("  </array>\n");
+    }
+
+    private void appendRequiredReasonApis(StringBuilder xml, Map<String, Set<String>> apiReasons) {
+        xml.append("  <key>NSPrivacyAccessedAPITypes</key>\n  <array>\n");
+        for (Map.Entry<String, Set<String>> entry : apiReasons.entrySet()) {
+            xml.append("    <dict>\n");
+            xml.append("      <key>NSPrivacyAccessedAPIType</key>\n");
+            xml.append("      <string>").append(entry.getKey()).append("</string>\n");
+            xml.append("      <key>NSPrivacyAccessedAPITypeReasons</key>\n      <array>\n");
+            for (String reason : entry.getValue()) {
+                xml.append("        <string>").append(reason).append("</string>\n");
+            }
+            xml.append("      </array>\n    </dict>\n");
+        }
+        xml.append("  </array>\n");
+    }
+
+    private String buildGoogleDataSafetyCsv(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
+        Set<String> collected = new LinkedHashSet<String>();
+        Set<String> shared = new LinkedHashSet<String>();
+        Set<String> purposes = new LinkedHashSet<String>();
+        for (SdkCatalogModel sdk : sdks) {
+            JsonNode ds = sdk.getGoogleDataSafety();
+            if (ds == null || ds.isMissingNode()) {
+                continue;
+            }
+            addArrayTexts(ds.path("collected"), collected);
+            addArrayTexts(ds.path("shared"), shared);
+            addArrayTexts(ds.path("purposes"), purposes);
+        }
+
+        StringBuilder csv = new StringBuilder();
+        csv.append("Question ID,Response ID,Response value\n");
+        csv.append("PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,")
+                .append(collected.isEmpty() ? "FALSE" : "TRUE").append("\n");
+        csv.append("PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT,,TRUE\n");
+        boolean hasAccountDeletion = Boolean.TRUE.equals(request.getHasAccountDeletionFlow());
+        csv.append("PSL_DATA_COLLECTION_USER_REQUEST_DELETE,,")
+                .append(hasAccountDeletion ? "TRUE" : "FALSE").append("\n");
+        for (String dataType : collected) {
+            csv.append("PSL_DATA_TYPE_COLLECTED,").append(dataType).append(",TRUE\n");
+        }
+        for (String dataType : shared) {
+            csv.append("PSL_DATA_TYPE_SHARED,").append(dataType).append(",TRUE\n");
+        }
+        for (String purpose : purposes) {
+            csv.append("PSL_DATA_USAGE_PURPOSE,").append(purpose).append(",TRUE\n");
+        }
+        return csv.toString();
+    }
+
+    private void addArrayTexts(JsonNode arrayNode, Set<String> target) {
+        if (arrayNode != null && arrayNode.isArray()) {
+            for (JsonNode item : arrayNode) {
+                String text = item.asText();
+                if (!text.isEmpty()) {
+                    target.add(text);
+                }
+            }
+        }
+    }
+
+    private String buildMissingSkAdNetworkXml(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
+        Set<String> existing = new LinkedHashSet<String>();
+        if (request.getSkadnetworkIds() != null) {
+            for (String id : request.getSkadnetworkIds()) {
+                if (id != null && !id.isBlank()) {
+                    existing.add(id.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        Set<String> missing = new LinkedHashSet<String>();
+        for (SdkCatalogModel sdk : sdks) {
+            if (sdk.getSkadnetworkIds() == null) {
+                continue;
+            }
+            for (String requiredId : sdk.getSkadnetworkIds()) {
+                if (!existing.contains(requiredId.toLowerCase(Locale.ROOT))) {
+                    missing.add(requiredId);
+                }
+            }
+        }
+        if (missing.isEmpty()) {
+            return "<!-- All recommended SKAdNetworkIdentifiers for detected SDKs are present. -->";
+        }
+        StringBuilder xml = new StringBuilder();
+        xml.append("<key>SKAdNetworkItems</key>\n<array>\n");
+        for (String id : missing) {
+            xml.append("  <dict>\n    <key>SKAdNetworkIdentifier</key>\n    <string>")
+                    .append(id).append("</string>\n  </dict>\n");
+        }
+        xml.append("</array>\n");
+        return xml.toString();
+    }
+
+    private String buildReviewerNotes(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
+        StringBuilder notes = new StringBuilder();
+        notes.append("=== Notes for App Review (Pre-flight Template) ===\n");
+        notes.append("App Identifier: ").append(request.getAppIdentifier()).append("\n");
+        notes.append("Demo Account: [Provide active test email & password here]\n");
+        notes.append("Walkthrough Video (Recommended for Guideline 2.1): [Paste physical device video URL]\n");
+        if (Boolean.TRUE.equals(request.getSupportsAccountCreation())) {
+            notes.append("Account Deletion Path: Settings > Account > Delete Account (immediate self-service).\n");
+        }
+        notes.append("Integrated Third-Party SDKs:\n");
+        if (sdks.isEmpty()) {
+            notes.append("- None detected\n");
+        } else {
+            for (SdkCatalogModel sdk : sdks) {
+                notes.append("- ").append(sdk.getSdkName())
+                        .append(" (").append(sdk.getSdkCategory()).append(")\n");
+            }
+        }
+        return notes.toString();
+    }
+}

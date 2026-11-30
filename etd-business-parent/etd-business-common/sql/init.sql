@@ -264,7 +264,12 @@ values (1000010, null, current_timestamp, 1, current_timestamp, 1, 1,
         'event:message'),
        (1000014, 1000010, current_timestamp, 1, current_timestamp, 1, 1,
         '投递管理', '/event/deliveries', '@/views/event/deliveries/index.vue', 'SendOutlined', 'MENU', 40,
-        'event:delivery')
+        'event:delivery'),
+       (1000201, null, current_timestamp, 1, current_timestamp, 1, 1,
+        '合规引擎', '/compliance', null, 'SafetyCertificateOutlined', 'DIRECTORY', 40, null),
+       (1000202, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
+        '合规扫描测试台', '/compliance/scanner', '@/views/compliance/scanner/index.vue', 'ScanOutlined', 'MENU', 10,
+        'compliance:engine')
 on conflict (id) do update
 set menu_router = excluded.menu_router, permission_code = excluded.permission_code;
 

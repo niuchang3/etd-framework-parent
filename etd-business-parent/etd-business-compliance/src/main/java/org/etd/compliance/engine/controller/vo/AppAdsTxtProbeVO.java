@@ -1,0 +1,19 @@
+package org.etd.compliance.engine.controller.vo;
+
+import java.util.ArrayList;
+import java.util.List;
+import lombok.Data;
+
+/** 官网 app-ads.txt 与 robots.txt 在线探测结果视图。 */
+@Data
+public class AppAdsTxtProbeVO {
+
+    private String domain;
+    private String appAdsTxtUrl;
+    private boolean appAdsTxtReachable;
+    private int appAdsTxtHttpStatus;
+    private boolean robotsTxtBlockingAppAds;
+    private List<String> foundAdDomains = new ArrayList<String>();
+    private List<String> missingAdDomains = new ArrayList<String>();
+    private String errorMessage;
+}

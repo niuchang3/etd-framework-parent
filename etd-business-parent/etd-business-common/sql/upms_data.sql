@@ -71,7 +71,9 @@ values (1100201, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000010),
        (1100202, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000011),
        (1100203, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000012),
        (1100204, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000013),
-       (1100205, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000014)
+       (1100205, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000014),
+       (1100301, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000201),
+       (1100302, current_timestamp, 1, current_timestamp, 1, 1, 1, 1000202)
 on conflict (id) do nothing;
 
 commit;

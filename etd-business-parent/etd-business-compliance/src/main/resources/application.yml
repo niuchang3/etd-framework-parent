@@ -1,0 +1,22 @@
+# 合规扫描发动机服务公共配置，环境连接信息及本地默认值放在 application-{profile}.yml。
+server:
+  port: ${COMPLIANCE_PORT:8400} # 合规服务独立端口，可由环境变量覆盖。
+
+logging:
+  level:
+    root: INFO # 默认根日志级别。
+    org.etd.compliance.engine.mapper: DEBUG # 输出合规规则与SDK目录的SQL。
+
+spring:
+  profiles:
+    active: local # 默认启用本地环境，可由启动参数覆盖。
+  application:
+    name: etd-compliance # 应用名称，用于日志标识与缓存键前缀。
+  jackson:
+    time-zone: Asia/Shanghai # HTTP 时间字段统一按东八区序列化。
+  config:
+    # 复用共享 Redis 与 Druid 连接池配置，不引入未使用的事件或对象存储组件。
+    import:
+      - classpath:redis.yml
+      - classpath:druid.yml
+      - classpath:etd-compliance.yml

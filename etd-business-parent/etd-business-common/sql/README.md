@@ -8,6 +8,8 @@
 | `event.sql` | Event 建表语句，业务应用与 Event server 共用唯一版本 | Event |
 | `ai.sql` | AI 模型、知识库、分类、资料、分片和三种维度向量表定义 | AI |
 | `ai_data.sql` | 经官方文档核实的模型管理初始数据，不含租户连接和凭证 | AI |
+| `compliance.sql` | 合规扫描发动机核心表定义（规则版本、SDK目录、校验规则、多语言文案、监控源与未知SDK统计） | Compliance |
+| `compliance_data.sql` | 首批核心SDK指纹、4大支柱P0规则（en/zh双语）及官方监控源初始数据 | Compliance |
 | `oauth.sql` | OAuth 授权服务建表语句 | 授权服务实际使用的数据库 |
 | `init.sql` | UPMS、AI、Event 的公共字典、菜单及系统参数，统一初始化 | UPMS |
 | `upms_data.sql` | UPMS 专属数据：默认租户、管理员、角色、组织及默认租户菜单授权 | UPMS |

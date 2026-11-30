@@ -1,0 +1,152 @@
+package org.etd.compliance.engine.controller;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import jakarta.validation.Valid;
+import java.util.ArrayList;
+import java.util.List;
+import lombok.RequiredArgsConstructor;
+import org.etd.compliance.engine.constant.ComplianceEngineConstant;
+import org.etd.compliance.engine.controller.dto.ProbeDomainRequestDTO;
+import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
+import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
+import org.etd.compliance.engine.controller.vo.EngineStatusVO;
+import org.etd.compliance.engine.controller.vo.RuleCatalogVO;
+import org.etd.compliance.engine.controller.vo.ScanReportVO;
+import org.etd.compliance.engine.core.DomainComplianceProber;
+import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
+import org.etd.compliance.engine.entity.ComplianceUnknownSdkStatEntity;
+import org.etd.compliance.engine.mapper.ComplianceUnknownSdkStatMapper;
+import org.etd.compliance.engine.model.RuleDefinitionModel;
+import org.etd.compliance.engine.model.RuleEngineSnapshot;
+import org.etd.compliance.engine.model.RuleI18nModel;
+import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.service.ComplianceScanService;
+import org.etd.framework.common.core.model.ResultModel;
+import org.etd.framework.starter.log.annotation.AutoLog;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 合规扫描发动机核心 REST API（支持 C 端扫描与 etd-admin-ui 后台测试工作台）。 */
+@RestController
+@Validated
+@RequiredArgsConstructor
+@RequestMapping("/v1/compliance")
+public class ComplianceEngineController {
+
+    private final ComplianceScanService scanService;
+    private final DomainComplianceProber domainProber;
+    private final RuleEngineSnapshotManager snapshotManager;
+    private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
+
+    /** 执行一次完整合规预检扫描并返回 4 支柱诊断报告与交付物。 */
+    @AutoLog("执行合规预检扫描")
+    @PostMapping("/scans")
+    public ResultModel<ScanReportVO> scan(
+            @Valid @RequestBody ScanRequestDTO request,
+            @RequestHeader(value = "Accept-Language", required = false) String acceptLanguage) {
+        String locale = resolveLocale(acceptLanguage);
+        ScanReportVO report = scanService.scan(request, locale);
+        return ResultModel.success(report);
+    }
+
+    /** 独立在线探测官网 app-ads.txt 与 robots.txt 拦截状态。 */
+    @AutoLog("在线探测 app-ads.txt")
+    @PostMapping("/probes/app-ads-txt")
+    public ResultModel<AppAdsTxtProbeVO> probeAppAdsTxt(@Valid @RequestBody ProbeDomainRequestDTO request) {
+        AppAdsTxtProbeVO probe = domainProber.probeAppAdsTxt(request.getDomain(), request.getExpectedAdDomains());
+        return ResultModel.success(probe);
+    }
+
+    /** 查询当前生效的规则发动机状态与版本号。 */
+    @GetMapping("/engine/status")
+    public ResultModel<EngineStatusVO> status() {
+        RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
+        return ResultModel.success(toStatusVO(snapshot));
+    }
+
+    /** 触发规则引擎内存快照热刷新（零停机加载最新数据库规则与 SDK 目录）。 */
+    @AutoLog("热刷新合规规则引擎快照")
+    @PostMapping("/engine/reload")
+    public ResultModel<EngineStatusVO> reload() {
+        RuleEngineSnapshot snapshot = snapshotManager.reload();
+        return ResultModel.success(toStatusVO(snapshot));
+    }
+
+    /** 查询已加载的第三方 SDK 指纹目录。 */
+    @GetMapping("/sdks")
+    public ResultModel<List<SdkCatalogModel>> listSdks() {
+        RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
+        return ResultModel.success(snapshot.getSdks());
+    }
+
+    /** 查询已加载的 4 大支柱校验规则目录（按请求语言返回文案）。 */
+    @GetMapping("/rules")
+    public ResultModel<List<RuleCatalogVO>> listRules(
+            @RequestHeader(value = "Accept-Language", required = false) String acceptLanguage) {
+        String locale = resolveLocale(acceptLanguage);
+        RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
+        List<RuleCatalogVO> list = new ArrayList<RuleCatalogVO>(snapshot.getRules().size());
+        for (RuleDefinitionModel rule : snapshot.getRules()) {
+            list.add(toRuleCatalogVO(rule, snapshot, locale));
+        }
+        return ResultModel.success(list);
+    }
+
+    /** 查询扫描中高频出现的未知 SDK 统计列表（按命中次数倒序）。 */
+    @GetMapping("/unknown-sdks")
+    public ResultModel<List<ComplianceUnknownSdkStatEntity>> listUnknownSdks(
+            @RequestParam(defaultValue = "50") int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        LambdaQueryWrapper<ComplianceUnknownSdkStatEntity> query =
+                new LambdaQueryWrapper<ComplianceUnknownSdkStatEntity>();
+        query.orderByDesc(ComplianceUnknownSdkStatEntity::getHitCount);
+        query.last("limit " + safeLimit);
+        List<ComplianceUnknownSdkStatEntity> list = unknownSdkStatMapper.selectList(query);
+        return ResultModel.success(list);
+    }
+
+    private EngineStatusVO toStatusVO(RuleEngineSnapshot snapshot) {
+        EngineStatusVO vo = new EngineStatusVO();
+        vo.setReleaseVersion(snapshot.getReleaseVersion());
+        vo.setLoadedAt(snapshot.getLoadedAt());
+        vo.setSdkCount(snapshot.getSdks().size());
+        vo.setRuleCount(snapshot.getRules().size());
+        return vo;
+    }
+
+    private RuleCatalogVO toRuleCatalogVO(
+            RuleDefinitionModel rule, RuleEngineSnapshot snapshot, String locale) {
+        RuleCatalogVO vo = new RuleCatalogVO();
+        vo.setId(rule.getId());
+        vo.setRuleCode(rule.getRuleCode());
+        vo.setSeoSlug(rule.getSeoSlug());
+        vo.setPillar(rule.getPillar());
+        vo.setPlatform(rule.getPlatform());
+        vo.setSeverity(rule.getSeverity());
+        vo.setGuidelineRef(rule.getGuidelineRef());
+        vo.setEvaluatorType(rule.getEvaluatorType());
+        vo.setTargetMarkets(rule.getTargetMarkets());
+        vo.setFreePreview(rule.getFreePreview());
+        RuleI18nModel i18n = snapshot.resolveI18n(rule.getId(), locale);
+        if (i18n != null) {
+            vo.setTitle(i18n.getTitle());
+            vo.setSummary(i18n.getSummary());
+            vo.setRemediationStepsMd(i18n.getRemediationStepsMd());
+        }
+        return vo;
+    }
+
+    private String resolveLocale(String acceptLanguage) {
+        if (acceptLanguage == null || acceptLanguage.isBlank()) {
+            return ComplianceEngineConstant.LOCALE_DEFAULT;
+        }
+        String first = acceptLanguage.split(",")[0].trim();
+        return first.isEmpty() ? ComplianceEngineConstant.LOCALE_DEFAULT : first;
+    }
+}
