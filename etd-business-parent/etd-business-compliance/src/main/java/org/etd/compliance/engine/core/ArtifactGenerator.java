@@ -98,7 +98,7 @@ public class ArtifactGenerator {
         }
         xml.append("  <key>NSPrivacyTrackingDomains</key>\n  <array>\n");
         for (String domain : domains) {
-            xml.append("    <string>").append(domain).append("</string>\n");
+            xml.append("    <string>").append(escapeXml(domain)).append("</string>\n");
         }
         xml.append("  </array>\n");
     }
@@ -147,14 +147,14 @@ public class ArtifactGenerator {
         for (MergedDataType dt : dataTypes.values()) {
             xml.append("    <dict>\n");
             xml.append("      <key>NSPrivacyCollectedDataType</key>\n");
-            xml.append("      <string>").append(dt.type).append("</string>\n");
+            xml.append("      <string>").append(escapeXml(dt.type)).append("</string>\n");
             xml.append("      <key>NSPrivacyCollectedDataTypeLinked</key>\n");
             xml.append("      <").append(dt.linked ? "true" : "false").append("/>\n");
             xml.append("      <key>NSPrivacyCollectedDataTypeTracking</key>\n");
             xml.append("      <").append(dt.tracking ? "true" : "false").append("/>\n");
             xml.append("      <key>NSPrivacyCollectedDataTypePurposes</key>\n      <array>\n");
             for (String purpose : dt.purposes) {
-                xml.append("        <string>").append(purpose).append("</string>\n");
+                xml.append("        <string>").append(escapeXml(purpose)).append("</string>\n");
             }
             xml.append("      </array>\n    </dict>\n");
         }
@@ -166,10 +166,10 @@ public class ArtifactGenerator {
         for (Map.Entry<String, Set<String>> entry : apiReasons.entrySet()) {
             xml.append("    <dict>\n");
             xml.append("      <key>NSPrivacyAccessedAPIType</key>\n");
-            xml.append("      <string>").append(entry.getKey()).append("</string>\n");
+            xml.append("      <string>").append(escapeXml(entry.getKey())).append("</string>\n");
             xml.append("      <key>NSPrivacyAccessedAPITypeReasons</key>\n      <array>\n");
             for (String reason : entry.getValue()) {
-                xml.append("        <string>").append(reason).append("</string>\n");
+                xml.append("        <string>").append(escapeXml(reason)).append("</string>\n");
             }
             xml.append("      </array>\n    </dict>\n");
         }
@@ -255,10 +255,21 @@ public class ArtifactGenerator {
         xml.append("<key>SKAdNetworkItems</key>\n<array>\n");
         for (String id : missing) {
             xml.append("  <dict>\n    <key>SKAdNetworkIdentifier</key>\n    <string>")
-                    .append(id).append("</string>\n  </dict>\n");
+                    .append(escapeXml(id)).append("</string>\n  </dict>\n");
         }
         xml.append("</array>\n");
         return xml.toString();
+    }
+
+    private String escapeXml(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&apos;");
     }
 
     private String buildReviewerNotes(ScanRequestDTO request, List<SdkCatalogModel> sdks) {

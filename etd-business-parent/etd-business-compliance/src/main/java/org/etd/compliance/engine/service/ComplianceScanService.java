@@ -1,6 +1,7 @@
 package org.etd.compliance.engine.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -112,7 +113,8 @@ public class ComplianceScanService {
             return null;
         }
         AppAdsTxtProbeVO probeResult = hasDomain
-                ? domainProber.probeAppAdsTxt(request.getDeveloperDomain(), collectAdDomains(detectedSdks))
+                ? domainProber.probeAppAdsTxt(
+                        request.getDeveloperDomain(), collectAdDomains(detectedSdks), request.getAdMobAppId())
                 : new AppAdsTxtProbeVO();
         if (hasPrivacyUrl) {
             domainProber.probePrivacyPolicyUrl(request.getPrivacyPolicyUrl(), detectedSdks, probeResult);
@@ -148,23 +150,9 @@ public class ComplianceScanService {
     }
 
     private void upsertUnknownSdk(String platform, String rawIdentifier) {
-        LambdaQueryWrapper<ComplianceUnknownSdkStatEntity> query =
-                new LambdaQueryWrapper<ComplianceUnknownSdkStatEntity>();
-        query.eq(ComplianceUnknownSdkStatEntity::getPlatform, platform);
-        query.eq(ComplianceUnknownSdkStatEntity::getRawIdentifier, rawIdentifier);
-        ComplianceUnknownSdkStatEntity existing = unknownSdkStatMapper.selectOne(query);
-        if (existing == null) {
-            ComplianceUnknownSdkStatEntity created = new ComplianceUnknownSdkStatEntity();
-            created.setPlatform(platform);
-            created.setRawIdentifier(rawIdentifier);
-            created.setHitCount(1L);
-            created.setLastSeenAt(Instant.now());
-            unknownSdkStatMapper.insert(created);
-            return;
-        }
-        existing.setHitCount(existing.getHitCount() + 1L);
-        existing.setLastSeenAt(Instant.now());
-        unknownSdkStatMapper.updateById(existing);
+        Long id = IdWorker.getId();
+        Instant now = Instant.now();
+        unknownSdkStatMapper.upsertHitCount(id, platform, rawIdentifier, now);
     }
 
     private ScanReportVO buildReport(

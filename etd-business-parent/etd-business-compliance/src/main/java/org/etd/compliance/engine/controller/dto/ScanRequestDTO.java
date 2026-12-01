@@ -121,6 +121,12 @@ public class ScanRequestDTO {
     /** iOS PrivacyInfo.xcprivacy 中已声明的 Required Reason API 类别列表。 */
     private List<String> declaredRequiredReasonApis = new ArrayList<String>();
 
+    /** iOS 主二进制静态扫描直接检出的 Required Reason API 类别列表（ITMS-91053）。 */
+    private List<String> detectedRequiredReasonApis = new ArrayList<String>();
+
+    /** iOS 主二进制引用敏感框架但 Info.plist 缺失的 Purpose String 键列表（ITMS-90683）。 */
+    private List<String> missingPurposeStrings = new ArrayList<String>();
+
     /** 公开隐私政策页面 URL（用于 HTTPS 与 HTTP 200 可达性探测）。 */
     private String privacyPolicyUrl;
 
@@ -178,6 +184,9 @@ public class ScanRequestDTO {
     /** 是否已向 Google Play 报备外部支付（User Choice Billing / External Offers API）。 */
     private Boolean hasGoogleExternalBillingDeclared = Boolean.FALSE;
 
+    /** 欧盟/英国市场：集成三方支付时是否已开启原生强客户认证（SCA / EMV 3DS2）。 */
+    private Boolean hasSca3ds2Verified = Boolean.FALSE;
+
     /** 中国大陆区：是否已完成工信部 App ICP 备案。 */
     private Boolean hasChinaIcpFiling = Boolean.FALSE;
 
@@ -186,9 +195,6 @@ public class ScanRequestDTO {
 
     /** 中国大陆区：游戏类应用是否已取得国家新闻出版署游戏版号（ISBN）。 */
     private Boolean hasChinaGameIsbn = Boolean.FALSE;
-
-    /** 是否已完成非欧美目标市场（LGPD/APPI/PDPA/PIPA）本地隐私条款与跨境传输披露。 */
-    private Boolean hasRegionalPrivacyCompliance = Boolean.FALSE;
 
     /** 欧盟市场：是否已完成 EAA（欧洲无障碍法案）无障碍合规自查。 */
     private Boolean hasEaaAccessibilityChecked = Boolean.FALSE;

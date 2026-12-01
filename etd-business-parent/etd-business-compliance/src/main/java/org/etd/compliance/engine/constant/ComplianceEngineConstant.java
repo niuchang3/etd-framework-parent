@@ -73,6 +73,8 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_GOOGLE_ASI_VULNERABILITY = "GOOGLE_ASI_VULNERABILITY";
     public static final String EVAL_PLAY_ORG_ACCOUNT_REQUIRED = "PLAY_ORG_ACCOUNT_REQUIRED";
     public static final String EVAL_AAB_BASE_SIZE_LIMIT = "AAB_BASE_SIZE_LIMIT";
+    public static final String EVAL_MISSING_PURPOSE_STRING = "MISSING_PURPOSE_STRING";
+    public static final String EVAL_PCI_DSS_TRANSPORT = "PCI_DSS_TRANSPORT";
 
     public static final String CHECK_STATUS_FAILED = "FAILED";
     public static final String CHECK_STATUS_PASSED = "PASSED";

@@ -12,6 +12,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.etd.compliance.engine.config.ComplianceProbeProperties;
@@ -26,6 +30,11 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class PolicySourceMonitorService {
+
+    private static final int MAX_REDIRECT_HOPS = 8;
+    private static final int BUFFER_SIZE = 4096;
+    private static final int MIN_BODY_BYTES = 262144;
+    private static final String USER_AGENT = "ETD-Compliance-PolicyMonitor/1.0";
 
     private final CompliancePolicySourceMapper policySourceMapper;
     private final ComplianceProbeProperties probeProperties;
@@ -52,17 +61,53 @@ public class PolicySourceMonitorService {
         return policySourceMapper.selectList(query);
     }
 
-    /** 立即巡检全部官方政策源，更新 last_checked_at / last_content_hash / last_changed_at。 */
+    /** 立即巡检全部官方政策源，并发抓取后按顺序更新 last_checked_at / last_content_hash / last_changed_at。 */
     public List<PolicySourceCheckResultVO> checkAllSources() {
         List<CompliancePolicySourceEntity> sources = listPolicySources();
+        List<FetchOutcome> outcomes = fetchAllConcurrently(sources);
         List<PolicySourceCheckResultVO> results = new ArrayList<PolicySourceCheckResultVO>(sources.size());
-        for (CompliancePolicySourceEntity source : sources) {
-            results.add(checkSingleSource(source));
+        for (int index = 0; index < sources.size(); index++) {
+            CompliancePolicySourceEntity source = sources.get(index);
+            FetchOutcome fetched = outcomes.get(index);
+            PolicySourceCheckResultVO result = applyCheckOutcome(source, fetched);
+            results.add(result);
         }
         return results;
     }
 
-    private PolicySourceCheckResultVO checkSingleSource(CompliancePolicySourceEntity source) {
+    private List<FetchOutcome> fetchAllConcurrently(List<CompliancePolicySourceEntity> sources) {
+        List<Future<FetchOutcome>> futures = new ArrayList<Future<FetchOutcome>>(sources.size());
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (CompliancePolicySourceEntity source : sources) {
+                String targetUrl = source.getSourceUrl();
+                Callable<FetchOutcome> fetchTask = () -> fetchPublicUrl(targetUrl);
+                Future<FetchOutcome> future = executor.submit(fetchTask);
+                futures.add(future);
+            }
+            return collectFetchOutcomes(futures);
+        }
+    }
+
+    private List<FetchOutcome> collectFetchOutcomes(List<Future<FetchOutcome>> futures) {
+        List<FetchOutcome> outcomes = new ArrayList<FetchOutcome>(futures.size());
+        for (Future<FetchOutcome> future : futures) {
+            try {
+                FetchOutcome outcome = future.get();
+                outcomes.add(outcome);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                FetchOutcome interruptedOutcome = new FetchOutcome(0, null, "Policy source fetch interrupted");
+                outcomes.add(interruptedOutcome);
+            } catch (Exception ex) {
+                FetchOutcome errorOutcome = new FetchOutcome(0, null, ex.getMessage());
+                outcomes.add(errorOutcome);
+            }
+        }
+        return outcomes;
+    }
+
+    private PolicySourceCheckResultVO applyCheckOutcome(
+            CompliancePolicySourceEntity source, FetchOutcome fetched) {
         Instant now = Instant.now();
         PolicySourceCheckResultVO vo = new PolicySourceCheckResultVO();
         vo.setSourceCode(source.getSourceCode());
@@ -70,8 +115,6 @@ public class PolicySourceMonitorService {
         vo.setSourceUrl(source.getSourceUrl());
         vo.setPreviousHash(source.getLastContentHash());
         vo.setCheckedAt(now);
-
-        FetchOutcome fetched = fetchPublicUrl(source.getSourceUrl());
         vo.setHttpStatus(fetched.statusCode);
         if (fetched.error != null || fetched.body == null) {
             vo.setErrorMessage(fetched.error != null ? fetched.error : "HTTP " + fetched.statusCode);
@@ -79,51 +122,53 @@ public class PolicySourceMonitorService {
             policySourceMapper.updateById(source);
             return vo;
         }
-
-        String currentHash = sha256Hex(normalizeHtmlForHash(fetched.body));
-        vo.setCurrentHash(currentHash);
-        String previousHash = source.getLastContentHash();
-        if (previousHash == null || previousHash.isBlank()) {
-            vo.setBaselineInitialized(true);
-            source.setLastContentHash(currentHash);
-        } else if (!previousHash.equals(currentHash)) {
-            vo.setChanged(true);
-            source.setLastContentHash(currentHash);
-            source.setLastChangedAt(now);
-            log.warn("POLICY SOURCE CHANGED [{} | {}]: {} (oldHash={}, newHash={})",
-                    source.getPlatform(), source.getSourceCode(), source.getSourceUrl(),
-                    previousHash, currentHash);
-        }
+        updateSourceHash(source, vo, fetched.body, now);
         source.setLastCheckedAt(now);
         policySourceMapper.updateById(source);
         return vo;
     }
 
+    private void updateSourceHash(
+            CompliancePolicySourceEntity source,
+            PolicySourceCheckResultVO vo,
+            String responseBody,
+            Instant checkedAt) {
+        String normalized = normalizeHtmlForHash(responseBody);
+        String currentHash = sha256Hex(normalized);
+        vo.setCurrentHash(currentHash);
+        String previousHash = source.getLastContentHash();
+        if (previousHash == null || previousHash.isBlank()) {
+            vo.setBaselineInitialized(true);
+            source.setLastContentHash(currentHash);
+            return;
+        }
+        if (!previousHash.equals(currentHash)) {
+            vo.setChanged(true);
+            source.setLastContentHash(currentHash);
+            source.setLastChangedAt(checkedAt);
+            log.warn("POLICY SOURCE CHANGED [{} | {}]: {} (oldHash={}, newHash={})",
+                    source.getPlatform(), source.getSourceCode(), source.getSourceUrl(),
+                    previousHash, currentHash);
+        }
+    }
+
     private FetchOutcome fetchPublicUrl(String rawUrl) {
         String currentUrl = rawUrl;
-        for (int redirectCount = 0; redirectCount < 4; redirectCount++) {
+        for (int redirectCount = 0; redirectCount <= MAX_REDIRECT_HOPS; redirectCount++) {
             HttpURLConnection conn = null;
             try {
                 URI uri = URI.create(currentUrl);
-                String scheme = uri.getScheme();
-                String host = uri.getHost();
-                if ((!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))
-                        || host == null || !isPublicHostSafe(host)) {
+                if (!isHttpPublicUri(uri)) {
                     return new FetchOutcome(0, null, "Blocked non-public or invalid redirect host");
                 }
-                conn = (HttpURLConnection) uri.toURL().openConnection();
-                conn.setRequestMethod("GET");
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(probeProperties.getConnectTimeoutMs());
-                conn.setReadTimeout(probeProperties.getReadTimeoutMs());
-                conn.setRequestProperty("User-Agent", "ETD-Compliance-PolicyMonitor/1.0");
+                conn = openConnection(uri);
                 int status = conn.getResponseCode();
-                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                    String location = conn.getHeaderField("Location");
-                    if (location == null || location.isBlank()) {
+                if (isRedirectStatus(status)) {
+                    String nextUrl = resolveRedirectUrl(uri, conn.getHeaderField("Location"));
+                    if (nextUrl == null) {
                         return new FetchOutcome(status, null, "Redirect without Location");
                     }
-                    currentUrl = uri.resolve(location.trim()).toString();
+                    currentUrl = nextUrl;
                     continue;
                 }
                 if (status < 200 || status >= 300) {
@@ -140,6 +185,34 @@ public class PolicySourceMonitorService {
             }
         }
         return new FetchOutcome(0, null, "Too many redirects");
+    }
+
+    private boolean isHttpPublicUri(URI uri) {
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        boolean validScheme = "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
+        return validScheme && host != null && isPublicHostSafe(host);
+    }
+
+    private HttpURLConnection openConnection(URI uri) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
+        conn.setRequestMethod("GET");
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(probeProperties.getConnectTimeoutMs());
+        conn.setReadTimeout(probeProperties.getReadTimeoutMs());
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        return conn;
+    }
+
+    private boolean isRedirectStatus(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private String resolveRedirectUrl(URI currentUri, String location) {
+        if (location == null || location.isBlank()) {
+            return null;
+        }
+        return currentUri.resolve(location.trim()).toString();
     }
 
     private boolean isPublicHostSafe(String host) {
@@ -165,9 +238,9 @@ public class PolicySourceMonitorService {
 
     private String readBoundedBody(InputStream inputStream) throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
+        byte[] buffer = new byte[BUFFER_SIZE];
         int total = 0;
-        int limit = Math.max(probeProperties.getMaxBodyBytes(), 262144);
+        int limit = Math.max(probeProperties.getMaxBodyBytes(), MIN_BODY_BYTES);
         int read;
         while ((read = inputStream.read(buffer)) != -1) {
             int remaining = limit - total;

@@ -259,7 +259,52 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_AAB_BASE_SIZE_LIMIT.equals(type)) {
             return evalAabBaseSizeLimit(cond, request);
         }
+        if (ComplianceEngineConstant.EVAL_MISSING_PURPOSE_STRING.equals(type)) {
+            return evalMissingPurposeString(request);
+        }
+        if (ComplianceEngineConstant.EVAL_PCI_DSS_TRANSPORT.equals(type)) {
+            return evalPciDssTransport(request, detectedSdks);
+        }
         return null;
+    }
+
+    private Map<String, String> evalPciDssTransport(ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        if (!hasSdkCategory(detectedSdks, ComplianceEngineConstant.CATEGORY_THIRD_PARTY_PAYMENT)) {
+            return null;
+        }
+        List<String> issues = new ArrayList<String>();
+        if (Boolean.TRUE.equals(request.getUsesCleartextTraffic())) {
+            issues.add("android:usesCleartextTraffic=true");
+        }
+        if (Boolean.TRUE.equals(request.getAtsAllowsArbitraryLoads())) {
+            issues.add("NSAllowsArbitraryLoads=true");
+        }
+        if (Boolean.TRUE.equals(request.getDebuggable())) {
+            issues.add("android:debuggable=true");
+        }
+        if (request.getAsiSecurityFindings() != null) {
+            for (String finding : request.getAsiSecurityFindings()) {
+                if (finding != null && (finding.contains("SSL") || finding.contains("HostnameVerifier"))) {
+                    issues.add(finding);
+                }
+            }
+        }
+        if (issues.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("pciIssues", String.join("; ", issues));
+        return params;
+    }
+
+    private Map<String, String> evalMissingPurposeString(ScanRequestDTO request) {
+        List<String> missingKeys = request.getMissingPurposeStrings();
+        if (missingKeys == null || missingKeys.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("missingPurposeStrings", String.join(", ", missingKeys));
+        return params;
     }
 
     private Map<String, String> evalPrivateApiCheck(ScanRequestDTO request) {
@@ -445,35 +490,82 @@ public class ComplianceRuleEngine {
         return params;
     }
 
+    private static final Map<String, String> FGS_TYPE_TO_PERMISSION = buildFgsTypePermissionMap();
+
+    private static Map<String, String> buildFgsTypePermissionMap() {
+        Map<String, String> map = new HashMap<String, String>();
+        map.put("camera", "android.permission.FOREGROUND_SERVICE_CAMERA");
+        map.put("connecteddevice", "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE");
+        map.put("datasync", "android.permission.FOREGROUND_SERVICE_DATA_SYNC");
+        map.put("health", "android.permission.FOREGROUND_SERVICE_HEALTH");
+        map.put("location", "android.permission.FOREGROUND_SERVICE_LOCATION");
+        map.put("mediaplayback", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK");
+        map.put("mediaprojection", "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION");
+        map.put("microphone", "android.permission.FOREGROUND_SERVICE_MICROPHONE");
+        map.put("phonecall", "android.permission.FOREGROUND_SERVICE_PHONE_CALL");
+        map.put("remotemessaging", "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING");
+        map.put("specialuse", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE");
+        map.put("systemexempted", "android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED");
+        return Collections.unmodifiableMap(map);
+    }
+
     private Map<String, String> evalAndroidFgsMatch(ScanRequestDTO request) {
         if (!hasPermission(request, "android.permission.FOREGROUND_SERVICE")) {
             return null;
         }
-        boolean hasGranularPerm = false;
-        if (request.getPermissions() != null) {
-            for (String p : request.getPermissions()) {
-                if (p != null && p.startsWith("android.permission.FOREGROUND_SERVICE_")) {
-                    hasGranularPerm = true;
-                    break;
-                }
-            }
-        }
-        boolean hasFgsType = request.getForegroundServiceTypes() != null
-                && !request.getForegroundServiceTypes().isEmpty();
+        List<String> declaredTypes = request.getForegroundServiceTypes();
+        boolean hasFgsType = declaredTypes != null && !declaredTypes.isEmpty();
         boolean missingFgsType = !hasFgsType || Boolean.TRUE.equals(request.getHasServiceMissingFgsType());
-        if (hasGranularPerm && !missingFgsType) {
+        List<String> missingPerms = findMissingGranularFgsPermissions(request, declaredTypes);
+        boolean hasAnyGranularPerm = hasAnyGranularFgsPermission(request);
+
+        if (!missingFgsType && hasAnyGranularPerm && missingPerms.isEmpty()) {
             return null;
         }
         List<String> reasons = new ArrayList<String>();
-        if (!hasGranularPerm) {
-            reasons.add("missing granular android.permission.FOREGROUND_SERVICE_*");
-        }
         if (missingFgsType) {
             reasons.add("missing android:foregroundServiceType on <service>");
+        }
+        if (!missingPerms.isEmpty()) {
+            reasons.add("missing matching granular permissions: " + String.join(", ", missingPerms));
+        } else if (!hasAnyGranularPerm) {
+            reasons.add("missing granular android.permission.FOREGROUND_SERVICE_*");
         }
         Map<String, String> params = new HashMap<String, String>();
         params.put("fgsIssues", String.join("; ", reasons));
         return params;
+    }
+
+    private boolean hasAnyGranularFgsPermission(ScanRequestDTO request) {
+        if (request.getPermissions() == null) {
+            return false;
+        }
+        for (String perm : request.getPermissions()) {
+            if (perm != null && perm.startsWith("android.permission.FOREGROUND_SERVICE_")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<String> findMissingGranularFgsPermissions(ScanRequestDTO request, List<String> declaredTypes) {
+        List<String> missing = new ArrayList<String>();
+        if (declaredTypes == null) {
+            return missing;
+        }
+        for (String rawType : declaredTypes) {
+            if (rawType == null || rawType.isBlank()) {
+                continue;
+            }
+            for (String token : rawType.split("\\|")) {
+                String normalized = token.trim().toLowerCase(Locale.ROOT);
+                String requiredPerm = FGS_TYPE_TO_PERMISSION.get(normalized);
+                if (requiredPerm != null && !hasPermission(request, requiredPerm) && !missing.contains(requiredPerm)) {
+                    missing.add(requiredPerm);
+                }
+            }
+        }
+        return missing;
     }
 
     private Map<String, String> evalAndroidSafetyNet(ScanRequestDTO request) {
@@ -548,13 +640,13 @@ public class ComplianceRuleEngine {
         boolean hasEea = containsMarket(markets, "EEA");
         boolean hasKr = containsMarket(markets, "KR");
         boolean hasUs = containsMarket(markets, "US");
-        if (ComplianceEngineConstant.PLATFORM_IOS.equalsIgnoreCase(request.getPlatform()) && hasEea) {
+        if (ComplianceEngineConstant.PLATFORM_IOS.equalsIgnoreCase(request.getPlatform()) && (hasEea || hasUs)) {
             List<String> ents = request.getEntitlements();
             boolean hasLinkEnt = ents != null && (ents.contains("com.apple.developer.storekit.external-purchase-link")
                     || ents.contains("com.apple.developer.storekit.external-purchase"));
             if (!hasLinkEnt) {
                 Map<String, String> params = new HashMap<String, String>();
-                params.put("region", "EEA (iOS DMA)");
+                params.put("region", hasEea ? "EEA (iOS DMA)" : "US (Apple Storefront External Link)");
                 params.put("requirement", "com.apple.developer.storekit.external-purchase-link entitlement");
                 return params;
             }
@@ -806,10 +898,17 @@ public class ComplianceRuleEngine {
 
     private Map<String, String> evalRequiredReasonApiCheck(
             ScanRequestDTO request, List<DetectedSdkVO> detectedSdks, RuleEngineSnapshot snapshot) {
-        if (!Boolean.TRUE.equals(request.getHasPrivacyManifest()) || detectedSdks.isEmpty()) {
+        if (!Boolean.TRUE.equals(request.getHasPrivacyManifest())) {
             return null;
         }
         Set<String> required = collectRequiredReasonApiCategories(detectedSdks, snapshot);
+        if (request.getDetectedRequiredReasonApis() != null) {
+            for (String apiCat : request.getDetectedRequiredReasonApis()) {
+                if (apiCat != null && !apiCat.isBlank()) {
+                    required.add(apiCat.trim());
+                }
+            }
+        }
         if (required.isEmpty()) {
             return null;
         }
@@ -1005,12 +1104,33 @@ public class ComplianceRuleEngine {
         if (!requiredGoods.isEmpty() && !requiredGoods.equalsIgnoreCase(request.getBusinessGoodsType())) {
             return null;
         }
-        if (hasExemptEntitlement(cond, request)) {
+        if (hasExemptEntitlement(cond, request) || isExemptByFlag(cond, request)) {
             return null;
         }
         Map<String, String> params = new HashMap<String, String>();
         params.put("detectedSdks", String.join(", ", matchedNames));
         return params;
+    }
+
+    private boolean isExemptByFlag(JsonNode cond, ScanRequestDTO request) {
+        String flagField = cond.path("unlessFlagTrue").asText();
+        if (flagField.isEmpty() || !readBooleanFlag(request, flagField)) {
+            return false;
+        }
+        JsonNode marketsNode = cond.path("unlessFlagMarkets");
+        if (!marketsNode.isArray() || marketsNode.isEmpty()) {
+            return true;
+        }
+        List<String> reqMarkets = request.getTargetMarkets();
+        if (reqMarkets == null || reqMarkets.isEmpty()) {
+            return false;
+        }
+        for (JsonNode item : marketsNode) {
+            if (containsMarket(reqMarkets, item.asText())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasExemptEntitlement(JsonNode cond, ScanRequestDTO request) {
@@ -1034,6 +1154,11 @@ public class ComplianceRuleEngine {
         if (cond.has("forbiddenTrueFlag")) {
             return readBooleanFlag(request, cond.path("forbiddenTrueFlag").asText())
                     ? new HashMap<String, String>() : null;
+        }
+        if (cond.has("whenVerticalCategory") && cond.has("requireQuestionnaireTrue")) {
+            boolean matchesVertical = hasVerticalCategory(request, cond.path("whenVerticalCategory").asText());
+            boolean reqFlag = readBooleanFlag(request, cond.path("requireQuestionnaireTrue").asText());
+            return (matchesVertical && !reqFlag) ? new HashMap<String, String>() : null;
         }
         if (cond.has("whenQuestionnaireTrue") && cond.has("requireQuestionnaireTrue")) {
             boolean whenFlag = readBooleanFlag(request, cond.path("whenQuestionnaireTrue").asText());
@@ -1320,9 +1445,6 @@ public class ComplianceRuleEngine {
         if ("hasChinaGameIsbn".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasChinaGameIsbn());
         }
-        if ("hasRegionalPrivacyCompliance".equals(fieldName)) {
-            return Boolean.TRUE.equals(request.getHasRegionalPrivacyCompliance());
-        }
         if ("hasEaaAccessibilityChecked".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasEaaAccessibilityChecked());
         }
@@ -1389,8 +1511,35 @@ public class ComplianceRuleEngine {
         if ("hasSaPdplCompliance".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasSaPdplCompliance());
         }
+        if ("hasGoogleExternalBillingDeclared".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasGoogleExternalBillingDeclared());
+        }
+        if ("hasSca3ds2Verified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasSca3ds2Verified());
+        }
         if ("hasXDeveloperPolicyCompliance".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasXDeveloperPolicyCompliance());
+        }
+        return false;
+    }
+
+    private boolean hasVerticalCategory(ScanRequestDTO request, String targetCategory) {
+        if (targetCategory == null || targetCategory.isBlank()) {
+            return false;
+        }
+        if (request.getVerticalCategories() != null) {
+            for (String v : request.getVerticalCategories()) {
+                if (targetCategory.equalsIgnoreCase(v)) {
+                    return true;
+                }
+            }
+        }
+        if ("HEALTH".equalsIgnoreCase(targetCategory) && request.getPermissions() != null) {
+            for (String perm : request.getPermissions()) {
+                if (perm != null && perm.toLowerCase(Locale.ROOT).startsWith("android.permission.health.")) {
+                    return true;
+                }
+            }
         }
         return false;
     }

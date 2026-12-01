@@ -155,7 +155,7 @@ values
 (2201000000000000010, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'stripe_sdk', 'Stripe Mobile SDK', 'THIRD_PARTY_PAYMENT',
  '{"iosFrameworks":["Stripe","StripeCore","StripePaymentSheet"],"iosPodsOrSpm":["Stripe","StripePaymentSheet","stripe-ios"],"androidMetaInfPrefixes":["com.stripe_paymentsheet","com.stripe_stripe-android"],"androidManifestPrefixes":["com.stripe.android."],"flutterPubPackages":["flutter_stripe"],"npmPackages":["@stripe/stripe-react-native"]}'::jsonb,
- '{"ios":"23.25.0","android":"20.40.0"}'::jsonb,
+ '{"ios":"24.0.0","android":"21.0.0"}'::jsonb,
  null,
  '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[{"category":"NSPrivacyAccessedAPICategoryUserDefaults","reasons":["CA92.1"]}]}'::jsonb,
  '{"collected":["USER_PAYMENT_INFO","DIAGNOSTICS"],"shared":[],"purposes":["APP_FUNCTIONALITY","FRAUD_PREVENTION"]}'::jsonb,
@@ -981,7 +981,7 @@ values
 (2201000000000000069, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'google_ad_manager', 'Google Ad Manager (GAM) SDK', 'AD_NETWORK',
  '{"iosFrameworks":["GoogleMobileAds"],"iosPodsOrSpm":["Google-Mobile-Ads-SDK"],"androidMetaInfPrefixes":["com.google.android.gms_play-services-ads-lite"],"androidManifestPrefixes":["com.google.android.gms.ads.admanager."],"flutterPubPackages":["google_mobile_ads"],"npmPackages":["react-native-google-mobile-ads"]}'::jsonb,
- '{"ios":"11.2.0","android":"23.0.0"}'::jsonb,
+ '{"ios":"12.0.0","android":"24.0.0"}'::jsonb,
  'google.com',
  '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypeDeviceID","linked":false,"tracking":true,"purposes":["NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising"]}],"requiredReasonApis":[{"category":"NSPrivacyAccessedAPICategoryUserDefaults","reasons":["CA92.1"]}]}'::jsonb,
  '{"collected":["APPROXIMATE_LOCATION","DEVICE_OR_OTHER_IDS","APP_INTERACTIONS"],"shared":["DEVICE_OR_OTHER_IDS"],"purposes":["ADVERTISING_OR_MARKETING","ANALYTICS"]}'::jsonb,
@@ -1017,7 +1017,119 @@ values
  'https://docs.x.com/resources/fundamentals/authentication/overview',
  'https://developer.x.com/en/developer-terms/policy',
  null,
- '2026-12-01 00:00:00.000000+08:00', 710);
+ '2026-12-01 00:00:00.000000+08:00', 710),
+
+-- 72. ironSource LevelPlay Mediation (independent app-ads.txt domain ironsrc.com)
+(2201000000000000072, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'ironsource_levelplay', 'ironSource LevelPlay Ads Mediation', 'AD_NETWORK',
+ '{"iosFrameworks":["IronSource"],"iosPodsOrSpm":["IronSourceSDK"],"androidMetaInfPrefixes":["com.ironsource.sdk_mediationsdk"],"androidManifestPrefixes":["com.ironsource.mediationsdk."],"flutterPubPackages":["ironsource_mediation"],"npmPackages":["ironsource-mediation"]}'::jsonb,
+ '{"ios":"8.4.0","android":"8.4.0"}'::jsonb,
+ 'ironsrc.com',
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypeDeviceID","linked":false,"tracking":true,"purposes":["NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising"]}],"requiredReasonApis":[{"category":"NSPrivacyAccessedAPICategoryUserDefaults","reasons":["CA92.1"]}]}'::jsonb,
+ '{"collected":["DEVICE_OR_OTHER_IDS","APP_INTERACTIONS"],"shared":["DEVICE_OR_OTHER_IDS"],"purposes":["ADVERTISING_OR_MARKETING","ANALYTICS"]}'::jsonb,
+ '["su67r6k2v3.skadnetwork"]'::jsonb,
+ 'https://developers.is.com/ironsource-mobile/general/app-ads-txt/',
+ 'https://developers.is.com/ironsource-mobile/android/google-play-data-safety/',
+ null,
+ '2026-12-01 00:00:00.000000+08:00', 720),
+
+-- 73. Adyen Mobile Payment SDK
+(2201000000000000073, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'adyen_sdk', 'Adyen Mobile Checkout SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["Adyen","AdyenCard","AdyenDropIn"],"iosPodsOrSpm":["Adyen","adyen-ios"],"androidMetaInfPrefixes":["com.adyen.checkout_"],"androidManifestPrefixes":["com.adyen.checkout."],"flutterPubPackages":["adyen_checkout"],"npmPackages":["@adyen/react-native"]}'::jsonb,
+ '{"ios":"5.12.0","android":"5.6.0"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY","FRAUD_PREVENTION"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://docs.adyen.com/online-payments/build-your-integration/',
+ 'https://docs.adyen.com/development-resources/pci-dss-compliance-guide/',
+ 'https://github.com/Adyen/adyen-ios',
+ '2026-12-01 00:00:00.000000+08:00', 730),
+
+-- 74. Airwallex Payment SDK
+(2201000000000000074, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'airwallex_sdk', 'Airwallex Mobile Payment SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["Airwallex","AirwallexPayment"],"iosPodsOrSpm":["Airwallex","airwallex-payment-ios"],"androidMetaInfPrefixes":["com.airwallex_"],"androidManifestPrefixes":["com.airwallex.android."],"flutterPubPackages":["airwallex_payment_flutter"],"npmPackages":["airwallex-payment-react-native"]}'::jsonb,
+ '{"ios":"5.0.0","android":"5.0.0"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY","FRAUD_PREVENTION"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://www.airwallex.com/docs/payments__native-mobile-sdk',
+ null,
+ 'https://github.com/airwallex/airwallex-payment-ios',
+ '2026-12-01 00:00:00.000000+08:00', 740),
+
+-- 75. Razorpay Payment SDK (India)
+(2201000000000000075, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'razorpay_sdk', 'Razorpay Mobile Payment SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["Razorpay"],"iosPodsOrSpm":["razorpay-pod","razorpay-pod-swift"],"androidMetaInfPrefixes":["com.razorpay_checkout"],"androidManifestPrefixes":["com.razorpay."],"flutterPubPackages":["razorpay_flutter"],"npmPackages":["react-native-razorpay"]}'::jsonb,
+ '{"ios":"1.3.8","android":"1.6.40"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://razorpay.com/docs/payments/payment-gateway/android-integration/standard/',
+ null,
+ null,
+ '2026-12-01 00:00:00.000000+08:00', 750),
+
+-- 76. Mercado Pago SDK (LATAM / Brazil)
+(2201000000000000076, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'mercadopago_sdk', 'Mercado Pago Mobile SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["MercadoPagoSDK"],"iosPodsOrSpm":["MercadoPagoSDK"],"androidMetaInfPrefixes":["com.mercadopago.android_"],"androidManifestPrefixes":["com.mercadopago.android."],"flutterPubPackages":["mercado_pago_mobile_checkout"],"npmPackages":["@mercadopago/sdk-react"]}'::jsonb,
+ '{"ios":"4.100.0","android":"4.89.0"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://www.mercadopago.com.br/developers/en/docs',
+ null,
+ null,
+ '2026-12-01 00:00:00.000000+08:00', 760),
+
+-- 77. Checkout.com Frames Mobile SDK
+(2201000000000000077, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'checkout_com_sdk', 'Checkout.com Mobile SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["Frames","Checkout"],"iosPodsOrSpm":["Frames","frames-ios"],"androidMetaInfPrefixes":["com.checkout_frames"],"androidManifestPrefixes":["com.checkout."],"flutterPubPackages":["checkout_sdk_flutter"],"npmPackages":["@checkout.com/frames-react-native"]}'::jsonb,
+ '{"ios":"4.2.0","android":"4.2.0"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-mobile',
+ null,
+ 'https://github.com/checkout/frames-ios',
+ '2026-12-01 00:00:00.000000+08:00', 770),
+
+-- 78. Square In-App Payments SDK
+(2201000000000000078, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'square_sdk', 'Square In-App Payments SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["SquareInAppPaymentsSDK"],"iosPodsOrSpm":["SquareInAppPaymentsSDK"],"androidMetaInfPrefixes":["com.squareup.sdk.in-app-payments_"],"androidManifestPrefixes":["sqip."],"flutterPubPackages":["square_in_app_payments"],"npmPackages":["react-native-square-in-app-payments"]}'::jsonb,
+ '{"ios":"1.6.0","android":"1.6.0"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://developer.squareup.com/docs/in-app-payments-sdk/what-it-does',
+ null,
+ null,
+ '2026-12-01 00:00:00.000000+08:00', 780),
+
+-- 79. Klarna Mobile SDK (BNPL)
+(2201000000000000079, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'klarna_sdk', 'Klarna Mobile Payments SDK', 'THIRD_PARTY_PAYMENT',
+ '{"iosFrameworks":["KlarnaMobileSDK"],"iosPodsOrSpm":["KlarnaMobileSDK"],"androidMetaInfPrefixes":["com.klarna.mobile_"],"androidManifestPrefixes":["com.klarna.mobile."],"flutterPubPackages":["klarna_mobile_sdk"],"npmPackages":["react-native-klarna-inapp-sdk"]}'::jsonb,
+ '{"ios":"2.6.0","android":"2.6.0"}'::jsonb,
+ null,
+ '{"collectedDataTypes":[{"type":"NSPrivacyCollectedDataTypePaymentInfo","linked":true,"tracking":false,"purposes":["NSPrivacyCollectedDataTypePurposeAppFunctionality"]}],"requiredReasonApis":[]}'::jsonb,
+ '{"collected":["USER_PAYMENT_INFO"],"shared":[],"purposes":["APP_FUNCTIONALITY"]}'::jsonb,
+ '[]'::jsonb,
+ 'https://docs.klarna.com/in-app/',
+ null,
+ null,
+ '2026-12-01 00:00:00.000000+08:00', 790);
 
 /*==============================================================*/
 /* 3. 50 条全证据官方合规校验规则（均附实测 200 OK 官方出处 URL） */
@@ -1099,7 +1211,7 @@ values
 (2202000000000000015, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'PERM_ANDROID_SMS_CALL_LOG', 'google-play-sms-call-log-permissions-policy', 'STORE_READINESS', 'android', 'BLOCKER',
  'Google Play SMS and Call Log Permissions Policy', 'https://support.google.com/googleplay/android-developer/answer/10208820', 'FORBIDDEN_PERMISSION',
- '{"permissions":["android.permission.READ_SMS","android.permission.SEND_SMS","android.permission.RECEIVE_SMS","android.permission.READ_CALL_LOG"]}'::jsonb, '["GLOBAL"]'::jsonb, false, 95),
+ '{"permissions":["android.permission.READ_SMS","android.permission.SEND_SMS","android.permission.RECEIVE_SMS","android.permission.RECEIVE_MMS","android.permission.RECEIVE_WAP_PUSH","android.permission.READ_CALL_LOG","android.permission.WRITE_CALL_LOG","android.permission.PROCESS_OUTGOING_CALLS"]}'::jsonb, '["GLOBAL"]'::jsonb, false, 95),
 
 (2202000000000000016, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'PERM_ANDROID_REQUEST_INSTALL_PACKAGES', 'google-play-request-install-packages-policy', 'STORE_READINESS', 'android', 'BLOCKER',
@@ -1174,12 +1286,12 @@ values
 (2202000000000000030, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'PAY_GOOGLE_DIGITAL_GOODS_CONFLICT', 'google-play-payments-policy-stripe-conflict', 'PAYMENT', 'android', 'BLOCKER',
  'Google Play Payments Policy', 'https://support.google.com/googleplay/android-developer/answer/9858738', 'SDK_CONFLICT',
- '{"hasSdkCategory":"THIRD_PARTY_PAYMENT","businessGoodsType":"DIGITAL_GOODS"}'::jsonb, '["GLOBAL"]'::jsonb, false, 175),
+ '{"hasSdkCategory":"THIRD_PARTY_PAYMENT","businessGoodsType":"DIGITAL_GOODS","unlessFlagTrue":"hasGoogleExternalBillingDeclared","unlessFlagMarkets":["EEA","KR","US"]}'::jsonb, '["GLOBAL"]'::jsonb, false, 175),
 
 (2202000000000000031, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'AD_EEA_CONSENT_MODE_V2_MISSING', 'admob-firebase-google-consent-mode-v2-eea', 'AD_SAFETY', 'both', 'BLOCKER',
  'Google EU User Consent Policy (Consent Mode v2 & Certified CMP)', 'https://developers.google.com/admob/android/privacy/gdpr', 'MISSING_MANIFEST_KEY',
- '{"requireCmpForSdks":["google_admob"],"requireCmpForCategories":["AD_NETWORK"],"requireConsentModeV2ForSdks":["firebase_analytics"],"requireAnySdkCategory":"CMP"}'::jsonb, '["EEA","UK"]'::jsonb, false, 180),
+ '{"requireCmpForSdks":["google_admob"],"requireCmpForCategories":["AD_NETWORK"],"requireConsentModeV2ForSdks":["firebase_analytics"],"requireAnySdkCategory":"CMP"}'::jsonb, '["EEA","UK","CH"]'::jsonb, false, 180),
 
 (2202000000000000032, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'AD_APP_ADS_TXT_CROSS_CHECK', 'admob-applovin-unity-app-ads-txt-checker', 'AD_SAFETY', 'both', 'WARNING',
@@ -1319,7 +1431,7 @@ values
 (2202000000000000059, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'CN_APP_ICP_FILING_REQUIRED', 'china-app-store-miit-icp-filing-requirement', 'PRIVACY_LAW', 'both', 'BLOCKER',
  'China Mainland App Store MIIT ICP Filing Requirement', 'https://developer.apple.com/support/icp-filing/', 'BOOLEAN_CONFIG_CONFLICT',
- '{"whenQuestionnaireTrue":"hasMonetization","requireQuestionnaireTrue":"hasChinaIcpFiling"}'::jsonb, '["CN"]'::jsonb, false, 320),
+ '{"requireQuestionnaireTrue":"hasChinaIcpFiling"}'::jsonb, '["CN"]'::jsonb, false, 320),
 
 (2202000000000000060, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'CN_GAME_LICENSE_ISBN_REQUIRED', 'china-mainland-game-nppa-isbn-license-requirement', 'STORE_READINESS', 'both', 'BLOCKER',
@@ -1397,7 +1509,7 @@ values
  '{"forbiddenTrueFlag":"isNewPersonalPlayAccount"}'::jsonb, '["GLOBAL"]'::jsonb, false, 395),
 
 (2202000000000000075, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
- 'STORE_IOS_MIN_OS_VERSION', 'apple-ios-minimum-os-version-deployment-target-requirement', 'STORE_READINESS', 'ios', 'BLOCKER',
+ 'STORE_IOS_MIN_OS_VERSION', 'apple-ios-minimum-os-version-deployment-target-requirement', 'STORE_READINESS', 'ios', 'WARNING',
  'Apple App Store Connect Minimum Deployment Target (MinimumOSVersion >= 13.0)', 'https://developer.apple.com/news/upcoming-requirements/', 'MIN_IOS_OS_VERSION',
  '{"minOsVersion":"13.0"}'::jsonb, '["GLOBAL"]'::jsonb, true, 400),
 
@@ -1504,7 +1616,7 @@ values
 (2202000000000000096, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'PRIVACY_US_WA_MHMDA_HEALTH', 'us-washington-my-health-my-data-act-mhmda', 'PRIVACY_LAW', 'both', 'WARNING',
  'Washington State My Health My Data Act (MHMDA)', 'https://www.atg.wa.gov/protecting-washingtonians-personal-health-data-and-privacy', 'BOOLEAN_CONFIG_CONFLICT',
- '{"whenQuestionnaireTrue":"supportsAccountCreation","requireQuestionnaireTrue":"hasWaMhmdaCompliance"}'::jsonb, '["US"]'::jsonb, false, 505),
+ '{"whenVerticalCategory":"HEALTH","requireQuestionnaireTrue":"hasWaMhmdaCompliance"}'::jsonb, '["US"]'::jsonb, false, 505),
 
 (2202000000000000097, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'PRIVACY_IN_DPDP_COMPLIANCE', 'india-dpdp-act-mobile-app-privacy-compliance', 'PRIVACY_LAW', 'both', 'WARNING',
@@ -1524,7 +1636,22 @@ values
 (2202000000000000100, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'X_DEVELOPER_POLICY_AI_DATA_COMPLIANCE', 'x-developer-policy-no-ai-training-display-sync-delete', 'PRIVACY_LAW', 'both', 'BLOCKER',
  'X Developer Policy (No AI/ML Training, Display & Content Sync Deletion)', 'https://developer.x.com/en/developer-terms/policy', 'SDK_CONFLICT',
- '{"hasAnySdk":["x_login","x_ads_sdk"],"requireFlagFalse":"hasXDeveloperPolicyCompliance"}'::jsonb, '["GLOBAL"]'::jsonb, false, 525);
+ '{"hasAnySdk":["x_login","x_ads_sdk"],"requireFlagFalse":"hasXDeveloperPolicyCompliance"}'::jsonb, '["GLOBAL"]'::jsonb, false, 525),
+
+(2202000000000000101, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'IOS_ITMS_90683_MISSING_PURPOSE_STRING', 'apple-itms-90683-missing-purpose-string-info-plist', 'STORE_READINESS', 'ios', 'BLOCKER',
+ 'Apple App Store Connect ITMS-90683 (Missing Purpose String in Info.plist)', 'https://developer.apple.com/documentation/bundleresources/information_property_list/protected_resources', 'MISSING_PURPOSE_STRING',
+ '{"requireInfoPlistPurposeStringsForLinkedFrameworks":true}'::jsonb, '["GLOBAL"]'::jsonb, true, 530),
+
+(2202000000000000102, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'PAY_PCI_DSS_V4_TRANSPORT_SECURITY', 'pci-dss-v4-payment-transport-security-violation', 'PAYMENT', 'both', 'BLOCKER',
+ 'PCI DSS v4.0.1 Requirements 4 & 6 (Cardholder Data Transport & Mobile App Security)', 'https://www.pcisecuritystandards.org/document_library/', 'PCI_DSS_TRANSPORT',
+ '{"requireSecureTransportForPaymentSdks":true}'::jsonb, '["GLOBAL"]'::jsonb, false, 535),
+
+(2202000000000000103, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'PAY_EEA_UK_SCA_3DS2_REQUIRED', 'eea-uk-psd2-sca-3ds2-payment-authentication-required', 'PAYMENT', 'both', 'WARNING',
+ 'EU PSD2 / UK FCA Strong Customer Authentication (SCA & EMV 3DS2)', 'https://stripe.com/docs/strong-customer-authentication', 'SDK_CONFLICT',
+ '{"hasSdkCategory":"THIRD_PARTY_PAYMENT","requireFlagFalse":"hasSca3ds2Verified"}'::jsonb, '["EEA","UK"]'::jsonb, false, 540);
 
 /*==============================================================*/
 /* 4. 100 条规则的 en / zh 双语修复指南（共 200 条） */
@@ -2531,6 +2658,39 @@ values
  '接入 X 登录/API 但未确认遵守 X Developer Policy（禁 AI 训练、展示规范与同步删帖）',
  'X 开发者协议严禁将 X API 数据用于训练或微调 AI/ML 模型，并强制要求展示推文遵守 Display Requirements 且在用户删帖/注销/设私密时同步清理本地缓存。',
  E'1. 严禁将从 X API 获取的任何内容用于训练或微调 AI/ML 模型。\n2. 展示推文内容严格遵守 X 官方 Display Requirements。\n3. 为缓存的推文设置定期同步或删除机制，及时清除用户已删除或设为私密的内容。',
+ null),
+
+(2203000000000000201, current_timestamp, 1, current_timestamp, 1, 1, 0, 0, 2202000000000000101, 'en',
+ 'ITMS-90683: Binary references protected frameworks without Info.plist purpose strings ({{missingPurposeStrings}})',
+ 'App Store Connect automatically rejects builds (ITMS-90683) when the app binary or linked static SDKs reference protected system APIs (Camera, Location, Photos, Contacts, Bluetooth, Face ID, Calendar, Speech) without declaring matching NS*UsageDescription keys in Info.plist.',
+ E'1. Add clear, user-facing explanation strings in `Info.plist` for each missing key: `{{missingPurposeStrings}}`.\n2. If the reference comes from an unused third-party SDK, remove the unused SDK or strip its unused module.',
+ 'Explain clearly how each permission benefits the user with a concrete example.'),
+(2203000000000000202, current_timestamp, 1, current_timestamp, 1, 1, 0, 0, 2202000000000000101, 'zh',
+ 'ITMS-90683：主二进制引用了受保护系统框架但 Info.plist 缺失权限说明键（{{missingPurposeStrings}}）',
+ '上传 App Store Connect 时，Apple 自动化引擎会扫描主二进制及静态库符号。即使代码未主动调用，只要链接了相机、定位、相册、通讯录、蓝牙、Face ID、日历或语音识别框架却缺少对应的 NS*UsageDescription 键，上传将直接被 ITMS-90683 自动打回。',
+ E'1. 在 `Info.plist` 中为以下缺失键补充清晰具体的用途说明：`{{missingPurposeStrings}}`。\n2. 若引用来自未使用的第三方 SDK，请移除对应 SDK 或裁剪无关子模块。',
+ '用途说明需写明具体使用场景（如“用于扫描二维码添加好友”），避免笼统描述。'),
+
+(2203000000000000203, current_timestamp, 1, current_timestamp, 1, 1, 0, 0, 2202000000000000102, 'en',
+ 'PCI DSS v4.0.1 violation: Third-party payment SDK combined with insecure transport ({{pciIssues}})',
+ 'Your app integrates third-party payment SDKs while allowing cleartext HTTP, arbitrary ATS loads, debuggable mode, or SSL verification bypass. This directly violates PCI DSS v4.0.1 Requirements 4 & 6 and causes payment gateway rejection or account suspension.',
+ E'1. Disable `android:usesCleartextTraffic` / `NSAllowsArbitraryLoads` and enforce TLS 1.2+.\n2. Remove any SSL certificate bypass (`SslErrorHandler.proceed` / `AllowAllHostnameVerifier`) and ensure release builds are not `debuggable`.\n3. Use official tokenized mobile SDKs (PaymentSheet / Drop-in) to stay within SAQ A scope.',
+ null),
+(2203000000000000204, current_timestamp, 1, current_timestamp, 1, 1, 0, 0, 2202000000000000102, 'zh',
+ 'PCI DSS v4.0.1 高危违规：集成三方支付 SDK 同时存在不安全传输或调试配置（{{pciIssues}}）',
+ '应用集成了第三方支付 SDK，但同时开启了明文 HTTP、全局禁用 ATS、debuggable 调试开关或 WebView SSL 证书校验绕过。这直接违反 PCI DSS v4.0.1 第 4/6 条传输与安全编码规范，将触发支付通道风控或拒审。',
+ E'1. 立即关闭 `android:usesCleartextTraffic` / `NSAllowsArbitraryLoads`，强制全链路 TLS 1.2+。\n2. 移除一切 SSL 证书校验绕过代码（如 `SslErrorHandler.proceed` / `AllowAllHostnameVerifier`），确保发布包关闭 `debuggable`。\n3. 优先使用支付商官方原生 Tokenization 组件（如 Stripe PaymentSheet / Adyen Drop-in）以保持轻量化 SAQ A 合规范围。',
+ null),
+
+(2203000000000000205, current_timestamp, 1, current_timestamp, 1, 1, 0, 0, 2202000000000000103, 'en',
+ 'EEA / UK Strong Customer Authentication (SCA / 3DS2) not verified for payment SDKs ({{detectedSdks}})',
+ 'Payments processed in the EEA and UK are subject to PSD2 Strong Customer Authentication (SCA). Without native EMV 3DS2 flows enabled in your payment SDK, European issuing banks will soft-decline transactions.',
+ E'1. Enable native 3DS2 authentication in your payment SDK (Stripe PaymentIntent / Adyen 3DS2 / Braintree ThreeDSecure).\n2. Test both frictionless and challenge 3DS2 flows with sandbox test cards before release.',
+ null),
+(2203000000000000206, current_timestamp, 1, current_timestamp, 1, 1, 0, 0, 2202000000000000103, 'zh',
+ '欧盟 / 英国市场集成三方支付（{{detectedSdks}}）未确认开启强客户认证（SCA / 3DS2）',
+ '欧盟 PSD2 与英国 FCA 强制要求线上卡支付执行强客户认证（SCA）。若未在 Stripe / Adyen / PayPal 等支付 SDK 中启用原生 3DS2 挑战流，欧洲发卡行将大面积直接拒付（Soft Decline）。',
+ E'1. 在支付 SDK 中开启原生 EMV 3DS2 认证流程（如 Stripe PaymentIntent / Adyen 3DS2 / Braintree ThreeDSecure）。\n2. 上线前使用沙箱测试卡验证无感验证与弹窗挑战两种 3DS2 路径。',
  null);
 
 /*==============================================================*/
@@ -2554,7 +2714,7 @@ values
 (2204000000000000007, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'applovin_max_privacy', 'APPLOVIN', 'OFFICIAL_HTML', 'https://developers.applovin.com/en/ios/overview/privacy', null, null, null),
 (2204000000000000008, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
- 'unity_ads_privacy', 'UNITY', 'OFFICIAL_HTML', 'https://docs.unity.com/ads/en-us/manual/GDPRCompliance', null, null, null),
+ 'unity_ads_privacy', 'UNITY', 'OFFICIAL_HTML', 'https://docs.unity.com/en-us/grow/ads/privacy/gdpr', null, null, null),
 (2204000000000000009, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
  'meta_ios_sdk_releases', 'META', 'GITHUB_RAW', 'https://api.github.com/repos/facebook/facebook-ios-sdk/releases/latest', null, null, null),
 (2204000000000000010, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,

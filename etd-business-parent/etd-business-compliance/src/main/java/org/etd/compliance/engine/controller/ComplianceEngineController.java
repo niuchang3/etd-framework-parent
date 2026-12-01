@@ -1,10 +1,12 @@
 package org.etd.compliance.engine.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.etd.framework.starter.client.core.permission.annotation.Permission;
 import jakarta.validation.Valid;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.etd.common.permission.constant.CompliancePermissionCode;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.dto.ProbeDomainRequestDTO;
 import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
@@ -37,6 +39,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 合规扫描发动机核心 REST API（支持 C 端扫描与 etd-admin-ui 后台测试工作台）。 */
+@Permission(CompliancePermissionCode.COMPLIANCE_ENGINE)
 @RestController
 @Validated
 @RequiredArgsConstructor

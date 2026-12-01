@@ -7,9 +7,12 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +35,12 @@ public class DomainComplianceProber {
 
     /** 探测指定域名的 app-ads.txt 授权行以及 robots.txt 是否误拦截爬虫。 */
     public AppAdsTxtProbeVO probeAppAdsTxt(String rawDomain, List<String> expectedAdDomains) {
+        return probeAppAdsTxt(rawDomain, expectedAdDomains, null);
+    }
+
+    /** 探测指定域名的 app-ads.txt（支持 IAB 子域回退根域与 AdMob Publisher ID 校验）及 robots.txt。 */
+    public AppAdsTxtProbeVO probeAppAdsTxt(
+            String rawDomain, List<String> expectedAdDomains, String adMobAppId) {
         AppAdsTxtProbeVO result = new AppAdsTxtProbeVO();
         String domain = normalizeDomain(rawDomain);
         result.setDomain(domain);
@@ -39,15 +48,30 @@ public class DomainComplianceProber {
             result.setErrorMessage("Invalid developer domain format");
             return result;
         }
-        String appAdsUrl = "https://" + domain + "/app-ads.txt";
+        String effectiveDomain = domain;
+        String appAdsUrl = "https://" + effectiveDomain + "/app-ads.txt";
         result.setAppAdsTxtUrl(appAdsUrl);
 
-        if (!isPublicHostSafe(domain)) {
+        if (!isPublicHostSafe(effectiveDomain)) {
             result.setErrorMessage("Blocked non-public or unresolvable host (SSRF protection)");
             return result;
         }
 
         HttpFetchResult appAdsFetch = fetchText(appAdsUrl, true);
+        if (appAdsFetch.statusCode != 200) {
+            String fallbackRoot = resolveFallbackRootDomain(effectiveDomain);
+            if (fallbackRoot != null && isPublicHostSafe(fallbackRoot)) {
+                String rootUrl = "https://" + fallbackRoot + "/app-ads.txt";
+                HttpFetchResult rootFetch = fetchText(rootUrl, true);
+                if (rootFetch.statusCode == 200) {
+                    effectiveDomain = fallbackRoot;
+                    result.setDomain(effectiveDomain);
+                    result.setAppAdsTxtUrl(rootUrl);
+                    appAdsFetch = rootFetch;
+                }
+            }
+        }
+
         result.setAppAdsTxtHttpStatus(appAdsFetch.statusCode);
         result.setAppAdsTxtReachable(appAdsFetch.statusCode == 200);
         if (appAdsFetch.error != null) {
@@ -56,13 +80,74 @@ public class DomainComplianceProber {
 
         Set<String> foundDomains = extractAuthorizedDomains(appAdsFetch.body);
         result.setFoundAdDomains(new ArrayList<String>(foundDomains));
-        result.setMissingAdDomains(computeMissingDomains(expectedAdDomains, foundDomains));
+        List<String> missingDomains = computeMissingDomains(expectedAdDomains, foundDomains);
+        checkAdMobPublisherMatch(appAdsFetch.body, adMobAppId, missingDomains);
+        result.setMissingAdDomains(missingDomains);
 
-        HttpFetchResult robotsFetch = fetchText("https://" + domain + "/robots.txt", true);
+        HttpFetchResult robotsFetch = fetchText("https://" + effectiveDomain + "/robots.txt", true);
         if (robotsFetch.statusCode == 200 && robotsFetch.body != null) {
             result.setRobotsTxtBlockingAppAds(isRobotsBlockingAppAds(robotsFetch.body));
         }
         return result;
+    }
+
+    private String resolveFallbackRootDomain(String domain) {
+        String[] labels = domain.split("\\.");
+        if (labels.length < 3) {
+            return null;
+        }
+        String secondLast = labels[labels.length - 2];
+        boolean isTwoLevelTld = secondLast.length() <= 3
+                && List.of("co", "com", "org", "net", "gov", "edu").contains(secondLast);
+        if (isTwoLevelTld) {
+            if (labels.length <= 3) {
+                return null;
+            }
+            return labels[labels.length - 3] + "." + secondLast + "." + labels[labels.length - 1];
+        }
+        return secondLast + "." + labels[labels.length - 1];
+    }
+
+    private static final String GOOGLE_IAB_TAG_ID = "f08c47fec0942fa0";
+
+    private void checkAdMobPublisherMatch(String appAdsBody, String adMobAppId, List<String> missingDomains) {
+        if (appAdsBody == null || appAdsBody.isBlank() || adMobAppId == null || adMobAppId.isBlank()) {
+            return;
+        }
+        String trimmed = adMobAppId.trim();
+        if (!trimmed.startsWith("ca-app-pub-") || !trimmed.contains("~")) {
+            return;
+        }
+        String pubId = "pub-" + trimmed.substring("ca-app-pub-".length(), trimmed.indexOf('~'));
+        String lowerBody = appAdsBody.toLowerCase(Locale.ROOT);
+        boolean matched = false;
+        for (String line : lowerBody.split("\\r?\\n")) {
+            String clean = stripRobotsComment(line);
+            if (!clean.startsWith("google.com")) {
+                continue;
+            }
+            String[] fields = clean.split(",");
+            if (fields.length < 3 || !isValidIabRelationship(fields[2])) {
+                continue;
+            }
+            boolean pubOk = pubId.equalsIgnoreCase(fields[1].trim());
+            boolean tagOk = fields.length < 4 || GOOGLE_IAB_TAG_ID.equalsIgnoreCase(fields[3].trim());
+            if (pubOk && tagOk) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched && !missingDomains.contains("google.com")) {
+            missingDomains.add("google.com (" + pubId + " / TAG ID mismatch)");
+        }
+    }
+
+    private boolean isValidIabRelationship(String rawRel) {
+        if (rawRel == null) {
+            return false;
+        }
+        String rel = rawRel.trim().toUpperCase(Locale.ROOT);
+        return "DIRECT".equals(rel) || "RESELLER".equals(rel);
     }
 
     /** 探测隐私政策页面 URL 是否采用 HTTPS 且公网可达，并核对正文是否披露了包内高敏第三方 SDK。 */
@@ -101,69 +186,90 @@ public class DomainComplianceProber {
         }
     }
 
+    private static final int SPA_SHELL_TEXT_THRESHOLD = 200;
+
+    private static final Map<String, List<String>> SDK_POLICY_KEYWORDS = buildSdkPolicyKeywords();
+
+    private static Map<String, List<String>> buildSdkPolicyKeywords() {
+        Map<String, List<String>> map = new LinkedHashMap<String, List<String>>();
+        map.put("admob", List.of("admob", "google ads", "google mobile ads", "谷歌广告"));
+        map.put("firebase", List.of("firebase", "google analytics", "谷歌分析"));
+        map.put("gemini", List.of("gemini", "vertex ai", "google ai"));
+        map.put("google_signin", List.of("google sign-in", "google account", "google oauth", "谷歌登录"));
+        map.put("facebook", List.of("meta", "facebook", "脸书"));
+        map.put("meta", List.of("meta", "facebook", "脸书"));
+        map.put("pangle", List.of("pangle", "tiktok", "bytedance", "穿山甲", "字节跳动", "巨量引擎"));
+        map.put("applovin", List.of("applovin"));
+        map.put("unity", List.of("unity", "unity ads"));
+        map.put("stripe", List.of("stripe"));
+        map.put("appsflyer", List.of("appsflyer"));
+        map.put("adjust", List.of("adjust"));
+        map.put("openai", List.of("openai", "chatgpt"));
+        map.put("anthropic", List.of("anthropic", "claude"));
+        map.put("wechat", List.of("wechat", "weixin", "tencent", "微信", "腾讯"));
+        map.put("alipay", List.of("alipay", "ant group", "支付宝", "蚂蚁"));
+        map.put("bugly", List.of("bugly", "tencent", "腾讯"));
+        map.put("huawei", List.of("huawei", "hms", "华为"));
+        map.put("kwai", List.of("kwai", "kuaishou", "快手"));
+        map.put("mintegral", List.of("mintegral", "mobvista", "汇量"));
+        map.put("sentry", List.of("sentry"));
+        map.put("revenuecat", List.of("revenuecat"));
+        return Collections.unmodifiableMap(map);
+    }
+
     private List<String> findUndisclosedSdksInPolicy(String htmlBody, List<DetectedSdkVO> detectedSdks) {
-        String plainLower = htmlBody.replaceAll("(?is)<[^>]+>", " ").toLowerCase(Locale.ROOT);
+        String withoutScripts = htmlBody.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ");
+        String plainText = withoutScripts.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        if (isLikelySpaShellOrBlocked(htmlBody, plainText)) {
+            log.debug("Skip privacy policy SDK keyword match for likely SPA/JS-rendered shell (textLen={})",
+                    plainText.length());
+            return Collections.emptyList();
+        }
+        String plainLower = plainText.toLowerCase(Locale.ROOT);
         List<String> missing = new ArrayList<String>();
         for (DetectedSdkVO sdk : detectedSdks) {
-            String cat = sdk.getSdkCategory();
-            if ("CMP".equalsIgnoreCase(cat) || "OFFICIAL_IAP".equalsIgnoreCase(cat)) {
+            if (isExemptFromPolicyMention(sdk.getSdkCategory())) {
                 continue;
             }
-            List<String> keywords = resolveSdkPolicyKeywords(sdk);
-            boolean mentioned = false;
-            for (String kw : keywords) {
-                if (plainLower.contains(kw)) {
-                    mentioned = true;
-                    break;
-                }
-            }
-            if (!mentioned) {
+            if (!isSdkMentionedInPolicy(plainLower, sdk)) {
                 missing.add(sdk.getSdkName());
             }
         }
         return missing;
     }
 
+    private boolean isLikelySpaShellOrBlocked(String htmlBody, String plainText) {
+        if (plainText.length() >= SPA_SHELL_TEXT_THRESHOLD) {
+            return false;
+        }
+        String lowerHtml = htmlBody.toLowerCase(Locale.ROOT);
+        return lowerHtml.contains("id=\"root\"")
+                || lowerHtml.contains("id=\"app\"")
+                || lowerHtml.contains("__next_data__")
+                || lowerHtml.contains("enable javascript")
+                || lowerHtml.contains("just a moment");
+    }
+
+    private boolean isExemptFromPolicyMention(String category) {
+        return "CMP".equalsIgnoreCase(category) || "OFFICIAL_IAP".equalsIgnoreCase(category);
+    }
+
+    private boolean isSdkMentionedInPolicy(String plainLower, DetectedSdkVO sdk) {
+        List<String> keywords = resolveSdkPolicyKeywords(sdk);
+        for (String kw : keywords) {
+            if (plainLower.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private List<String> resolveSdkPolicyKeywords(DetectedSdkVO sdk) {
         String code = sdk.getSdkCode().toLowerCase(Locale.ROOT);
-        if (code.contains("admob")) {
-            return List.of("admob", "google ads", "google mobile ads");
-        }
-        if (code.contains("firebase")) {
-            return List.of("firebase");
-        }
-        if (code.contains("gemini")) {
-            return List.of("gemini", "vertex ai", "google ai");
-        }
-        if (code.contains("google_signin")) {
-            return List.of("google sign-in", "google account", "google oauth");
-        }
-        if (code.contains("facebook") || code.contains("meta")) {
-            return List.of("meta", "facebook");
-        }
-        if (code.contains("pangle")) {
-            return List.of("pangle", "tiktok", "bytedance");
-        }
-        if (code.contains("applovin")) {
-            return List.of("applovin");
-        }
-        if (code.contains("unity")) {
-            return List.of("unity");
-        }
-        if (code.contains("stripe")) {
-            return List.of("stripe");
-        }
-        if (code.contains("appsflyer")) {
-            return List.of("appsflyer");
-        }
-        if (code.contains("adjust")) {
-            return List.of("adjust");
-        }
-        if (code.contains("openai")) {
-            return List.of("openai", "chatgpt");
-        }
-        if (code.contains("anthropic")) {
-            return List.of("anthropic", "claude");
+        for (Map.Entry<String, List<String>> entry : SDK_POLICY_KEYWORDS.entrySet()) {
+            if (code.contains(entry.getKey())) {
+                return entry.getValue();
+            }
         }
         String firstWord = sdk.getSdkName().split("[\\s(/]")[0].toLowerCase(Locale.ROOT);
         return firstWord.length() >= 3 ? List.of(firstWord) : List.of(code);
@@ -315,19 +421,19 @@ public class DomainComplianceProber {
         return output.toString(StandardCharsets.UTF_8);
     }
 
-    private Set<String> extractAuthorizedDomains(String body) {
+    Set<String> extractAuthorizedDomains(String body) {
         Set<String> domains = new LinkedHashSet<String>();
         if (body == null || body.isBlank()) {
             return domains;
         }
         String[] lines = body.split("\\r?\\n");
         for (String line : lines) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+            String trimmed = stripRobotsComment(line);
+            if (trimmed.isEmpty()) {
                 continue;
             }
             String[] fields = trimmed.split(",");
-            if (fields.length >= 3) {
+            if (fields.length >= 3 && isValidIabRelationship(fields[2])) {
                 domains.add(fields[0].trim().toLowerCase(Locale.ROOT));
             }
         }
@@ -351,22 +457,35 @@ public class DomainComplianceProber {
         return missing;
     }
 
-    private boolean isRobotsBlockingAppAds(String robotsBody) {
+    boolean isRobotsBlockingAppAds(String robotsBody) {
         boolean wildcardSection = false;
-        String[] lines = robotsBody.split("\\r?\\n");
-        for (String rawLine : lines) {
-            String line = rawLine.trim().toLowerCase(Locale.ROOT);
+        int longestDisallow = -1;
+        int longestAllow = -1;
+        String targetPath = "/app-ads.txt";
+        for (String rawLine : robotsBody.split("\\r?\\n")) {
+            String line = stripRobotsComment(rawLine).toLowerCase(Locale.ROOT);
             if (line.startsWith("user-agent:")) {
                 String agent = line.substring("user-agent:".length()).trim();
                 wildcardSection = "*".equals(agent) || agent.contains("googlebot");
             } else if (wildcardSection && line.startsWith("disallow:")) {
                 String path = line.substring("disallow:".length()).trim();
-                if ("/".equals(path) || "/app-ads.txt".equals(path) || "/app-ads".equals(path)) {
-                    return true;
+                if (!path.isEmpty() && targetPath.startsWith(path)) {
+                    longestDisallow = Math.max(longestDisallow, path.length());
+                }
+            } else if (wildcardSection && line.startsWith("allow:")) {
+                String path = line.substring("allow:".length()).trim();
+                if (!path.isEmpty() && targetPath.startsWith(path)) {
+                    longestAllow = Math.max(longestAllow, path.length());
                 }
             }
         }
-        return false;
+        return longestDisallow > longestAllow;
+    }
+
+    private String stripRobotsComment(String rawLine) {
+        int hashIdx = rawLine.indexOf('#');
+        String cleaned = hashIdx >= 0 ? rawLine.substring(0, hashIdx) : rawLine;
+        return cleaned.trim();
     }
 
     private static final class HttpFetchResult {
