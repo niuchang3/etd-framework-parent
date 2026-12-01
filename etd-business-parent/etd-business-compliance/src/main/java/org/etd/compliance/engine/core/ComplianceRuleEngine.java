@@ -176,13 +176,13 @@ public class ComplianceRuleEngine {
             return evalMinIosSdk(cond, request);
         }
         if (ComplianceEngineConstant.EVAL_REQUIRED_REASON_API_CHECK.equals(type)) {
-            return evalRequiredReasonApiCheck(request, detectedSdks, snapshot);
+            return evalRequiredReasonApiCheck(cond, request, detectedSdks, snapshot);
         }
         if (ComplianceEngineConstant.EVAL_PRIVACY_POLICY_PROBE.equals(type)) {
             return evalPrivacyPolicyProbe(request, probeResult);
         }
         if (ComplianceEngineConstant.EVAL_SECRET_LEAK_CHECK.equals(type)) {
-            return evalSecretLeakCheck(request);
+            return evalSecretLeakCheck(cond, request);
         }
         if (ComplianceEngineConstant.EVAL_EXPORTED_COMPONENT_CHECK.equals(type)) {
             return evalExportedComponentCheck(request);
@@ -251,7 +251,7 @@ public class ComplianceRuleEngine {
             return evalPushNotificationPerm(request, detectedSdks);
         }
         if (ComplianceEngineConstant.EVAL_GOOGLE_ASI_VULNERABILITY.equals(type)) {
-            return evalGoogleAsiVulnerability(request);
+            return evalGoogleAsiVulnerability(cond, request);
         }
         if (ComplianceEngineConstant.EVAL_PLAY_ORG_ACCOUNT_REQUIRED.equals(type)) {
             return evalPlayOrgAccountRequired(request);
@@ -265,7 +265,75 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_PCI_DSS_TRANSPORT.equals(type)) {
             return evalPciDssTransport(request, detectedSdks);
         }
+        if (ComplianceEngineConstant.EVAL_BINARY_HYGIENE_CHECK.equals(type)) {
+            return evalBinaryHygieneCheck(cond, request, detectedSdks);
+        }
         return null;
+    }
+
+    private Map<String, String> evalBinaryHygieneCheck(
+            JsonNode cond, ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        String flagCode = cond.path("flagCode").asText();
+        if (flagCode.isEmpty()) {
+            return null;
+        }
+        if (cond.has("whenHasSdkCategory")
+                && !hasSdkCategory(detectedSdks, cond.path("whenHasSdkCategory").asText())) {
+            return null;
+        }
+        List<String> matched = matchBinaryHygieneFlags(request.getBinaryHygieneFlags(), flagCode);
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("hygieneDetail", String.join("; ", matched));
+        return params;
+    }
+
+    private List<String> matchBinaryHygieneFlags(List<String> flags, String flagCode) {
+        List<String> matched = new ArrayList<String>();
+        if (flags == null || flags.isEmpty()) {
+            return matched;
+        }
+        String prefix = flagCode + ":";
+        for (String item : flags) {
+            if (item == null || item.isBlank()) {
+                continue;
+            }
+            if (flagCode.equalsIgnoreCase(item.trim())) {
+                matched.add(flagCode);
+            } else if (item.length() > prefix.length()
+                    && item.substring(0, prefix.length()).equalsIgnoreCase(prefix)) {
+                matched.add(item.substring(prefix.length()).trim());
+            }
+        }
+        return matched;
+    }
+
+    private List<String> filterByKeywords(List<String> items, JsonNode keywordArray) {
+        if (items == null || items.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (keywordArray == null || !keywordArray.isArray() || keywordArray.isEmpty()) {
+            return items;
+        }
+        List<String> matched = new ArrayList<String>();
+        for (String item : items) {
+            if (item != null && containsAnyKeyword(item.toLowerCase(Locale.ROOT), keywordArray)) {
+                matched.add(item);
+            }
+        }
+        return matched;
+    }
+
+    private boolean containsAnyKeyword(String lowerItem, JsonNode keywordArray) {
+        for (JsonNode kw : keywordArray) {
+            String token = kw.asText().toLowerCase(Locale.ROOT);
+            if (!token.isEmpty() && lowerItem.contains(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Map<String, String> evalPciDssTransport(ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
@@ -357,13 +425,13 @@ public class ComplianceRuleEngine {
         return params;
     }
 
-    private Map<String, String> evalGoogleAsiVulnerability(ScanRequestDTO request) {
-        List<String> findings = request.getAsiSecurityFindings();
-        if (findings == null || findings.isEmpty()) {
+    private Map<String, String> evalGoogleAsiVulnerability(JsonNode cond, ScanRequestDTO request) {
+        List<String> matched = filterByKeywords(request.getAsiSecurityFindings(), cond.path("includeKeywords"));
+        if (matched.isEmpty()) {
             return null;
         }
         Map<String, String> params = new HashMap<String, String>();
-        params.put("asiFindings", String.join(", ", findings));
+        params.put("asiFindings", String.join(", ", matched));
         return params;
     }
 
@@ -727,13 +795,13 @@ public class ComplianceRuleEngine {
         return params;
     }
 
-    private Map<String, String> evalSecretLeakCheck(ScanRequestDTO request) {
-        List<String> secrets = request.getDetectedSecretTypes();
-        if (secrets == null || secrets.isEmpty()) {
+    private Map<String, String> evalSecretLeakCheck(JsonNode cond, ScanRequestDTO request) {
+        List<String> matched = filterByKeywords(request.getDetectedSecretTypes(), cond.path("includeKeywords"));
+        if (matched.isEmpty()) {
             return null;
         }
         Map<String, String> params = new HashMap<String, String>();
-        params.put("secretList", String.join(", ", secrets));
+        params.put("secretList", String.join(", ", matched));
         return params;
     }
 
@@ -897,7 +965,7 @@ public class ComplianceRuleEngine {
     }
 
     private Map<String, String> evalRequiredReasonApiCheck(
-            ScanRequestDTO request, List<DetectedSdkVO> detectedSdks, RuleEngineSnapshot snapshot) {
+            JsonNode cond, ScanRequestDTO request, List<DetectedSdkVO> detectedSdks, RuleEngineSnapshot snapshot) {
         if (!Boolean.TRUE.equals(request.getHasPrivacyManifest())) {
             return null;
         }
@@ -912,9 +980,13 @@ public class ComplianceRuleEngine {
         if (required.isEmpty()) {
             return null;
         }
+        String targetCategory = cond.path("targetCategory").asText();
         Set<String> declared = normalizeDeclaredApis(request.getDeclaredRequiredReasonApis());
         List<String> missing = new ArrayList<String>();
         for (String category : required) {
+            if (!targetCategory.isEmpty() && !targetCategory.equalsIgnoreCase(category)) {
+                continue;
+            }
             if (!declared.contains(category.toLowerCase(Locale.ROOT))) {
                 missing.add(category);
             }
@@ -1159,6 +1231,16 @@ public class ComplianceRuleEngine {
             boolean matchesVertical = hasVerticalCategory(request, cond.path("whenVerticalCategory").asText());
             boolean reqFlag = readBooleanFlag(request, cond.path("requireQuestionnaireTrue").asText());
             return (matchesVertical && !reqFlag) ? new HashMap<String, String>() : null;
+        }
+        if (cond.has("whenHasAnySdkCategory") && cond.has("requireQuestionnaireTrue")) {
+            boolean matchesSdk = hasAnySdkCategory(detectedSdks, cond.path("whenHasAnySdkCategory"));
+            boolean reqFlag = readBooleanFlag(request, cond.path("requireQuestionnaireTrue").asText());
+            return (matchesSdk && !reqFlag) ? new HashMap<String, String>() : null;
+        }
+        if (cond.has("whenHasBackgroundLocation") && cond.has("requireQuestionnaireTrue")) {
+            boolean hasBgLoc = hasBackgroundLocationUsage(request);
+            boolean reqFlag = readBooleanFlag(request, cond.path("requireQuestionnaireTrue").asText());
+            return (hasBgLoc && !reqFlag) ? new HashMap<String, String>() : null;
         }
         if (cond.has("whenQuestionnaireTrue") && cond.has("requireQuestionnaireTrue")) {
             boolean whenFlag = readBooleanFlag(request, cond.path("whenQuestionnaireTrue").asText());
@@ -1436,15 +1518,6 @@ public class ComplianceRuleEngine {
         if ("hasAssnV2Configured".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasAssnV2Configured());
         }
-        if ("hasChinaIcpFiling".equals(fieldName)) {
-            return Boolean.TRUE.equals(request.getHasChinaIcpFiling());
-        }
-        if ("isGameApp".equals(fieldName)) {
-            return Boolean.TRUE.equals(request.getIsGameApp());
-        }
-        if ("hasChinaGameIsbn".equals(fieldName)) {
-            return Boolean.TRUE.equals(request.getHasChinaGameIsbn());
-        }
         if ("hasEaaAccessibilityChecked".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasEaaAccessibilityChecked());
         }
@@ -1519,6 +1592,91 @@ public class ComplianceRuleEngine {
         }
         if ("hasXDeveloperPolicyCompliance".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasXDeveloperPolicyCompliance());
+        }
+        return readGlobalPolicyFlag(request, fieldName);
+    }
+
+    private boolean readGlobalPolicyFlag(ScanRequestDTO request, String fieldName) {
+        if ("hasCaPipedaCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasCaPipedaCompliance());
+        }
+        if ("hasAuPrivacyActCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAuPrivacyActCompliance());
+        }
+        if ("hasAePdplCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAePdplCompliance());
+        }
+        if ("hasChFadpCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasChFadpCompliance());
+        }
+        if ("hasUsGpcSignalSupport".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasUsGpcSignalSupport());
+        }
+        if ("hasUkOnlineSafetyCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasUkOnlineSafetyCompliance());
+        }
+        if ("hasEuDataActCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasEuDataActCompliance());
+        }
+        if ("hasPlayCsaeCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasPlayCsaeCompliance());
+        }
+        if ("hasParentalGateVerified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasParentalGateVerified());
+        }
+        if ("hasLootBoxOddsDisclosed".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasLootBoxOddsDisclosed());
+        }
+        return readStorePolicyFlag(request, fieldName);
+    }
+
+    private boolean readStorePolicyFlag(ScanRequestDTO request, String fieldName) {
+        if ("hasSubscriptionCancelTransparency".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasSubscriptionCancelTransparency());
+        }
+        if ("hasBackgroundLocationDisclaimer".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasBackgroundLocationDisclaimer());
+        }
+        if ("hasPlayDataSafetySynced".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasPlayDataSafetySynced());
+        }
+        if ("hasAppleNutritionLabelSynced".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAppleNutritionLabelSynced());
+        }
+        if ("hasRefundPolicyUrlReady".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasRefundPolicyUrlReady());
+        }
+        if ("hasAdExperiencePolicyVerified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAdExperiencePolicyVerified());
+        }
+        if ("hasPlayFamiliesAgeScreen".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasPlayFamiliesAgeScreen());
+        }
+        if ("hasCryptoLicenseVerified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasCryptoLicenseVerified());
+        }
+        if ("hasFinancialAprDisclosed".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasFinancialAprDisclosed());
+        }
+        if ("hasMedicalDisclaimerReady".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasMedicalDisclaimerReady());
+        }
+        if ("hasAccountDeletionWebUrl".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAccountDeletionWebUrl());
+        }
+        return false;
+    }
+
+    private boolean hasBackgroundLocationUsage(ScanRequestDTO request) {
+        if (hasPermission(request, "android.permission.ACCESS_BACKGROUND_LOCATION")) {
+            return true;
+        }
+        if (request.getBackgroundModes() != null) {
+            for (String mode : request.getBackgroundModes()) {
+                if ("location".equalsIgnoreCase(mode)) {
+                    return true;
+                }
+            }
         }
         return false;
     }

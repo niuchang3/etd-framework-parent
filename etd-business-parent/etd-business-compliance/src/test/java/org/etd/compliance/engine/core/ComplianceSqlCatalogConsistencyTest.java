@@ -58,7 +58,7 @@ class ComplianceSqlCatalogConsistencyTest {
 
             Assertions.assertTrue(snapshot.getSdks().size() >= 79, "SDK 目录应至少包含 79 个");
             Assertions.assertTrue(snapshot.getCategories().size() >= 5, "场景分类治理表应至少包含 5 个分类");
-            Assertions.assertTrue(snapshot.getRules().size() >= 103, "规则定义应至少包含 103 条");
+            Assertions.assertTrue(snapshot.getRules().size() >= 192, "规则定义应至少包含 192 条纯出海规则");
 
             Set<String> validCategoryCodes = new HashSet<String>();
             for (RuleCategoryModel cat : snapshot.getCategories()) {
@@ -99,6 +99,7 @@ class ComplianceSqlCatalogConsistencyTest {
         iosReq.setBusinessGoodsType(ComplianceEngineConstant.GOODS_DIGITAL);
         iosReq.setHasPrivacyManifest(Boolean.FALSE);
         iosReq.setRawDependencies(Arrays.asList("GoogleMobileAds:11.0.0", "StripePaymentSheet:23.0.0"));
+        iosReq.setBinaryHygieneFlags(Collections.singletonList("IOS_UIWEBVIEW_REMNANT:UIWebView symbol"));
         iosReq.setSkipDomainProbe(Boolean.TRUE);
 
         SdkFingerprintMatcher.MatchResult iosMatch =
@@ -113,6 +114,7 @@ class ComplianceSqlCatalogConsistencyTest {
         Assertions.assertTrue(iosHitCodes.contains("PAY_APPLE_311_CONFLICT"));
         Assertions.assertTrue(iosHitCodes.contains("STORE_IOS_PRIVACY_MANIFEST_MISSING"));
         Assertions.assertTrue(iosHitCodes.contains("AD_EEA_CONSENT_MODE_V2_MISSING"));
+        Assertions.assertTrue(iosHitCodes.contains("IOS_UIWEBVIEW_REMNANT"));
 
         ArtifactsBundleVO artifacts = artifactGenerator.generate(iosReq, iosMatch.getDetectedSdks(), snapshot);
         Assertions.assertTrue(artifacts.getApplePrivacyManifestXml().contains("NSPrivacyCollectedDataTypes"));
@@ -157,19 +159,6 @@ class ComplianceSqlCatalogConsistencyTest {
                 ruleEngine.evaluate(usNormal, Collections.emptyList(), null, snapshot, "zh");
         List<String> usHealthCodes = usHealthEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
         Assertions.assertTrue(usHealthCodes.contains("PRIVACY_US_WA_MHMDA_HEALTH"));
-
-        // 2. 中国大陆免费 App 也应触发 CN_APP_ICP_FILING_REQUIRED
-        ScanRequestDTO cnFree = new ScanRequestDTO();
-        cnFree.setPlatform(ComplianceEngineConstant.PLATFORM_IOS);
-        cnFree.setAppIdentifier("com.demo.cnfree");
-        cnFree.setTargetMarkets(Collections.singletonList("CN"));
-        cnFree.setHasMonetization(Boolean.FALSE);
-        cnFree.setHasChinaIcpFiling(Boolean.FALSE);
-        cnFree.setSkipDomainProbe(Boolean.TRUE);
-        ComplianceRuleEngine.EvaluationResult cnEval =
-                ruleEngine.evaluate(cnFree, Collections.emptyList(), null, snapshot, "zh");
-        List<String> cnCodes = cnEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
-        Assertions.assertTrue(cnCodes.contains("CN_APP_ICP_FILING_REQUIRED"));
 
         // 3. Google Play 外部支付已报备（EEA）应豁免 PAY_GOOGLE_DIGITAL_GOODS_CONFLICT
         ScanRequestDTO androidExtPay = new ScanRequestDTO();

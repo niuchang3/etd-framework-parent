@@ -75,6 +75,7 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_AAB_BASE_SIZE_LIMIT = "AAB_BASE_SIZE_LIMIT";
     public static final String EVAL_MISSING_PURPOSE_STRING = "MISSING_PURPOSE_STRING";
     public static final String EVAL_PCI_DSS_TRANSPORT = "PCI_DSS_TRANSPORT";
+    public static final String EVAL_BINARY_HYGIENE_CHECK = "BINARY_HYGIENE_CHECK";
 
     public static final String CHECK_STATUS_FAILED = "FAILED";
     public static final String CHECK_STATUS_PASSED = "PASSED";

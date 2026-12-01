@@ -187,15 +187,6 @@ public class ScanRequestDTO {
     /** 欧盟/英国市场：集成三方支付时是否已开启原生强客户认证（SCA / EMV 3DS2）。 */
     private Boolean hasSca3ds2Verified = Boolean.FALSE;
 
-    /** 中国大陆区：是否已完成工信部 App ICP 备案。 */
-    private Boolean hasChinaIcpFiling = Boolean.FALSE;
-
-    /** 是否为游戏类应用（用于中国大陆区版号等专项检查）。 */
-    private Boolean isGameApp = Boolean.FALSE;
-
-    /** 中国大陆区：游戏类应用是否已取得国家新闻出版署游戏版号（ISBN）。 */
-    private Boolean hasChinaGameIsbn = Boolean.FALSE;
-
     /** 欧盟市场：是否已完成 EAA（欧洲无障碍法案）无障碍合规自查。 */
     private Boolean hasEaaAccessibilityChecked = Boolean.FALSE;
 
@@ -297,4 +288,70 @@ public class ScanRequestDTO {
 
     /** X Developer Policy：是否已确认不将 X API 数据用于 AI 训练且遵守展示与同步删帖规范。 */
     private Boolean hasXDeveloperPolicyCompliance = Boolean.FALSE;
+
+    /** 客户端 IPA/APK/AAB 解析检出的结构化二进制与清单风险标记列表（格式：FLAG_CODE 或 FLAG_CODE:detail）。 */
+    private List<String> binaryHygieneFlags = new ArrayList<String>();
+
+    /** 加拿大 PIPEDA / 魁北克 Law 25 隐私合规确认状态。 */
+    private Boolean hasCaPipedaCompliance = Boolean.FALSE;
+
+    /** 澳大利亚 Privacy Act / APP 隐私合规确认状态。 */
+    private Boolean hasAuPrivacyActCompliance = Boolean.FALSE;
+
+    /** 阿联酋（UAE）联邦 PDPL 隐私合规确认状态。 */
+    private Boolean hasAePdplCompliance = Boolean.FALSE;
+
+    /** 瑞士 revFADP 隐私合规确认状态。 */
+    private Boolean hasChFadpCompliance = Boolean.FALSE;
+
+    /** 美国多州 Global Privacy Control (GPC) 退出追踪信号支持确认状态。 */
+    private Boolean hasUsGpcSignalSupport = Boolean.FALSE;
+
+    /** 英国 Online Safety Act（UGC/社交未成年人保护与非法内容治理）确认状态。 */
+    private Boolean hasUkOnlineSafetyCompliance = Boolean.FALSE;
+
+    /** 欧盟 EU Data Act 数据可携带与切换合规确认状态。 */
+    private Boolean hasEuDataActCompliance = Boolean.FALSE;
+
+    /** Google Play 2025 CSAE（儿童性虐待与剥削防制标准）确认状态。 */
+    private Boolean hasPlayCsaeCompliance = Boolean.FALSE;
+
+    /** Apple 1.3 Kids 分类外链与商业行为家长门控（Parental Gate）确认状态。 */
+    private Boolean hasParentalGateVerified = Boolean.FALSE;
+
+    /** Apple 3.1.1 / Play 抽卡/盲盒概率公示确认状态。 */
+    private Boolean hasLootBoxOddsDisclosed = Boolean.FALSE;
+
+    /** 订阅周期、免费试用转正价格与便捷退订说明透明化确认状态。 */
+    private Boolean hasSubscriptionCancelTransparency = Boolean.FALSE;
+
+    /** 后台定位耗电提示与系统可见状态指示器确认状态。 */
+    private Boolean hasBackgroundLocationDisclaimer = Boolean.FALSE;
+
+    /** Google Play Data Safety 表单与包内第三方 SDK 一致性确认状态。 */
+    private Boolean hasPlayDataSafetySynced = Boolean.FALSE;
+
+    /** App Store Privacy Nutrition Label 与 PrivacyInfo.xcprivacy 一致性确认状态。 */
+    private Boolean hasAppleNutritionLabelSynced = Boolean.FALSE;
+
+    /** 付费/变现应用退款政策与账单支持入口确认状态。 */
+    private Boolean hasRefundPolicyUrlReady = Boolean.FALSE;
+
+    /** 广告体验合规（无冷启动突发插屏、激励视频明示奖励）确认状态。 */
+    private Boolean hasAdExperiencePolicyVerified = Boolean.FALSE;
+
+    /** Google Play Families 混合受众中立年龄筛选界面确认状态。 */
+    private Boolean hasPlayFamiliesAgeScreen = Boolean.FALSE;
+
+    /** 加密货币交易所牌照与禁止端侧挖矿合规确认状态。 */
+    private Boolean hasCryptoLicenseVerified = Boolean.FALSE;
+
+    /** 金融/借贷应用最高 APR 与还款周期（>=60 天）披露确认状态。 */
+    private Boolean hasFinancialAprDisclosed = Boolean.FALSE;
+
+    /** 健康/医疗应用非医疗器械免责声明与监管认证确认状态。 */
+    private Boolean hasMedicalDisclaimerReady = Boolean.FALSE;
+
+    /** 支持账号体系的应用是否已提供网页端（Web URL）账号删除入口。 */
+    private Boolean hasAccountDeletionWebUrl = Boolean.FALSE;
 }
