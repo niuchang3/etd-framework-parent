@@ -78,4 +78,55 @@ public class ScanRequestDTO {
 
     /** 是否跳过在线域名探测（纯离线快速测试时可置为 true）。 */
     private Boolean skipDomainProbe = Boolean.FALSE;
+
+    /** AndroidManifest.xml 中声明的全部 uses-permission 权限列表。 */
+    private List<String> permissions = new ArrayList<String>();
+
+    /** Android 是否开启了 android:debuggable=true。 */
+    private Boolean debuggable = Boolean.FALSE;
+
+    /** Android 是否开启了 android:usesCleartextTraffic=true。 */
+    private Boolean usesCleartextTraffic = Boolean.FALSE;
+
+    /** Android 是否开启了 android:allowBackup=true。 */
+    private Boolean allowBackup = Boolean.FALSE;
+
+    /** Android 包内 lib/ 检出的原生 ABI 架构列表（如 armeabi-v7a, arm64-v8a）。 */
+    private List<String> nativeAbis = new ArrayList<String>();
+
+    /** Android 包内是否包含原生 .so 动态库。 */
+    private Boolean hasNativeSoLibs = Boolean.FALSE;
+
+    /** iOS 是否开启了 NSAllowsArbitraryLoads=true（全局禁用 ATS）。 */
+    private Boolean atsAllowsArbitraryLoads = Boolean.FALSE;
+
+    /** iOS Info.plist 声明的 UIBackgroundModes 列表。 */
+    private List<String> backgroundModes = new ArrayList<String>();
+
+    /** iOS Info.plist 声明的 LSApplicationQueriesSchemes 列表。 */
+    private List<String> querySchemes = new ArrayList<String>();
+
+    /** 业务问卷：是否采用自动续费订阅模式。 */
+    private Boolean hasSubscriptionModel = Boolean.FALSE;
+
+    /** 业务问卷：是否已核验恢复购买按钮与 EULA 链接。 */
+    private Boolean hasRestorePurchasesVerified = Boolean.FALSE;
+
+    /** 是否已为美国区 Meta SDK 配置 Limited Data Use (LDU)。 */
+    private Boolean metaLduEnabled = Boolean.FALSE;
+
+    /** iOS 构建使用的 Xcode / iOS SDK 版本（来自 Info.plist 的 DTPlatformVersion 或 DTSDKName）。 */
+    private String iosBuildSdkVersion;
+
+    /** iOS PrivacyInfo.xcprivacy 中已声明的 Required Reason API 类别列表。 */
+    private List<String> declaredRequiredReasonApis = new ArrayList<String>();
+
+    /** 公开隐私政策页面 URL（用于 HTTPS 与 HTTP 200 可达性探测）。 */
+    private String privacyPolicyUrl;
+
+    /** 业务问卷：是否包含用户生成内容（UGC 社区/评论）或生成式 AI 内容。 */
+    private Boolean hasUgcOrAiContent = Boolean.FALSE;
+
+    /** 业务问卷：是否已实现应用内举报、拉黑与内容过滤审核机制。 */
+    private Boolean hasContentModerationFlow = Boolean.FALSE;
 }

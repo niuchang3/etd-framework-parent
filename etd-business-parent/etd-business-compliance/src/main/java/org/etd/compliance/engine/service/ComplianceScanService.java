@@ -59,11 +59,18 @@ public class ComplianceScanService {
         if (Boolean.TRUE.equals(request.getSkipDomainProbe())) {
             return null;
         }
-        if (request.getDeveloperDomain() == null || request.getDeveloperDomain().isBlank()) {
+        boolean hasDomain = request.getDeveloperDomain() != null && !request.getDeveloperDomain().isBlank();
+        boolean hasPrivacyUrl = request.getPrivacyPolicyUrl() != null && !request.getPrivacyPolicyUrl().isBlank();
+        if (!hasDomain && !hasPrivacyUrl) {
             return null;
         }
-        List<String> expectedDomains = collectAdDomains(detectedSdks);
-        return domainProber.probeAppAdsTxt(request.getDeveloperDomain(), expectedDomains);
+        AppAdsTxtProbeVO probeResult = hasDomain
+                ? domainProber.probeAppAdsTxt(request.getDeveloperDomain(), collectAdDomains(detectedSdks))
+                : new AppAdsTxtProbeVO();
+        if (hasPrivacyUrl) {
+            domainProber.probePrivacyPolicyUrl(request.getPrivacyPolicyUrl(), probeResult);
+        }
+        return probeResult;
     }
 
     private List<String> collectAdDomains(List<DetectedSdkVO> detectedSdks) {
@@ -139,10 +146,11 @@ public class ComplianceScanService {
         report.setBlockerCount(blockers);
         report.setWarningCount(warnings);
         report.setInfoCount(infos);
-        report.setPassedRuleCount(evalResult.getPassedRuleCount());
+        report.setPassedRuleCount(evalResult.getPassedChecks().size());
         report.setDetectedSdks(matchResult.getDetectedSdks());
         report.setUnknownDependencies(matchResult.getUnknownDependencies());
         report.setFindings(evalResult.getFindings());
+        report.setPassedChecks(evalResult.getPassedChecks());
         report.setDomainProbe(probeResult);
         report.setArtifacts(artifacts);
         return report;

@@ -157,6 +157,7 @@ public class RuleEngineSnapshotManager {
         model.setPlatform(entity.getPlatform());
         model.setSeverity(entity.getSeverity());
         model.setGuidelineRef(entity.getGuidelineRef());
+        model.setOfficialDocUrl(entity.getOfficialDocUrl());
         model.setEvaluatorType(entity.getEvaluatorType());
         model.setCondition(readTree(entity.getConditionJson()));
         model.setTargetMarkets(readJson(entity.getTargetMarketsJson(), LIST_STRING_TYPE,

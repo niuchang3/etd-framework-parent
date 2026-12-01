@@ -37,6 +37,17 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_BOOLEAN_CONFIG_CONFLICT = "BOOLEAN_CONFIG_CONFLICT";
     public static final String EVAL_APP_ADS_TXT_CROSS_CHECK = "APP_ADS_TXT_CROSS_CHECK";
     public static final String EVAL_MISSING_SKADNETWORK = "MISSING_SKADNETWORK";
+    public static final String EVAL_FORBIDDEN_PERMISSION = "FORBIDDEN_PERMISSION";
+    public static final String EVAL_NATIVE_LIB_CHECK = "NATIVE_LIB_CHECK";
+    public static final String EVAL_AD_ID_POLICY_CHECK = "AD_ID_POLICY_CHECK";
+    public static final String EVAL_PLIST_DESCRIPTION_QUALITY = "PLIST_DESCRIPTION_QUALITY";
+    public static final String EVAL_SCHEME_CHECK = "SCHEME_CHECK";
+    public static final String EVAL_MIN_IOS_SDK = "MIN_IOS_SDK";
+    public static final String EVAL_REQUIRED_REASON_API_CHECK = "REQUIRED_REASON_API_CHECK";
+    public static final String EVAL_PRIVACY_POLICY_PROBE = "PRIVACY_POLICY_PROBE";
+
+    public static final String CHECK_STATUS_FAILED = "FAILED";
+    public static final String CHECK_STATUS_PASSED = "PASSED";
 
     public static final String GOODS_DIGITAL = "DIGITAL_GOODS";
     public static final String GOODS_PHYSICAL = "PHYSICAL_GOODS";

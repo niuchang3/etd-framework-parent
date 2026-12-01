@@ -130,6 +130,7 @@ public class ComplianceEngineController {
         vo.setPlatform(rule.getPlatform());
         vo.setSeverity(rule.getSeverity());
         vo.setGuidelineRef(rule.getGuidelineRef());
+        vo.setOfficialDocUrl(rule.getOfficialDocUrl());
         vo.setEvaluatorType(rule.getEvaluatorType());
         vo.setTargetMarkets(rule.getTargetMarkets());
         vo.setFreePreview(rule.getFreePreview());

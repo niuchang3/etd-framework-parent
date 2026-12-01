@@ -21,6 +21,7 @@ public class ScanReportVO {
     private List<DetectedSdkVO> detectedSdks;
     private List<String> unknownDependencies;
     private List<ComplianceFindingVO> findings;
+    private List<ComplianceFindingVO> passedChecks;
     private AppAdsTxtProbeVO domainProbe;
     private ArtifactsBundleVO artifacts;
 }

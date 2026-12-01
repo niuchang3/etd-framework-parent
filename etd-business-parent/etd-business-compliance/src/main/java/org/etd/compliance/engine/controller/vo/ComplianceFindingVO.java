@@ -11,7 +11,9 @@ public class ComplianceFindingVO {
     private String seoSlug;
     private String pillar;
     private String severity;
+    private String status;
     private String guidelineRef;
+    private String officialDocUrl;
     private String title;
     private String summary;
     private String remediationStepsMd;

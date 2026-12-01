@@ -129,6 +129,7 @@ create table if not exists compliance_rule_definition
     platform            varchar(16)                 not null,
     severity            varchar(16)                 not null,
     guideline_ref       varchar(128),
+    official_doc_url    varchar(512),
     evaluator_type      varchar(64)                 not null,
     condition_json      jsonb                       not null,
     target_markets_json jsonb                       not null default '["GLOBAL"]'::jsonb,
@@ -152,6 +153,7 @@ comment on column compliance_rule_definition.pillar is '所属支柱：STORE_REA
 comment on column compliance_rule_definition.platform is '适用平台：ios/android/both';
 comment on column compliance_rule_definition.severity is '严重级别：BLOCKER/WARNING/INFO';
 comment on column compliance_rule_definition.guideline_ref is '官方政策或审核条款引用';
+comment on column compliance_rule_definition.official_doc_url is '官方条款原文出处链接（经实测可访问）';
 comment on column compliance_rule_definition.evaluator_type is 'Java策略评估器类型';
 comment on column compliance_rule_definition.condition_json is '评估器匹配条件与阈值JSON';
 comment on column compliance_rule_definition.target_markets_json is '适用发行市场数组JSON，如 ["GLOBAL"] 或 ["EEA","UK"]';

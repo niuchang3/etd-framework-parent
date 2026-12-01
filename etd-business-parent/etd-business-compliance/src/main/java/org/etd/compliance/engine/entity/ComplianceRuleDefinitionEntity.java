@@ -32,6 +32,8 @@ public class ComplianceRuleDefinitionEntity extends BaseEntity {
 
     private String guidelineRef;
 
+    private String officialDocUrl;
+
     private String evaluatorType;
 
     private String conditionJson;

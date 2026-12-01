@@ -71,6 +71,79 @@ class ComplianceRuleEngineTest {
         Assertions.assertTrue(hitCodes.contains("PRIVACY_EEA_DSA_TRADER_REQUIRED"));
     }
 
+    @Test
+    void shouldIgnorePlatformNoiseInUnknownDependencies() throws Exception {
+        RuleEngineSnapshot snapshot = buildTestSnapshot();
+        List<String> rawDeps = Arrays.asList(
+                "androidx.core_core:1.13.1",
+                "kotlinx_coroutines_core:1.8.1",
+                "com.google.dagger_dagger:2.58",
+                "androidx.arch.core_core-runtime:task ':arch:core:core-runtime:writeVersionFile' property 'version'",
+                "com.mbridge.msdk.video:16.7.0"
+        );
+        SdkFingerprintMatcher.MatchResult match = matcher.match("android", rawDeps, snapshot);
+        Assertions.assertEquals(1, match.getUnknownDependencies().size());
+        Assertions.assertEquals("com.mbridge.msdk.video", match.getUnknownDependencies().get(0));
+    }
+
+    @Test
+    void shouldEvaluateNewIosSdkRequiredReasonApiAndPrivacyPolicyRules() throws Exception {
+        RuleEngineSnapshot base = buildTestSnapshot();
+        RuleDefinitionModel minIosSdkRule = new RuleDefinitionModel();
+        minIosSdkRule.setId(201L);
+        minIosSdkRule.setRuleCode("STORE_IOS_MIN_SDK_VERSION");
+        minIosSdkRule.setPillar(ComplianceEngineConstant.PILLAR_STORE_READINESS);
+        minIosSdkRule.setPlatform("ios");
+        minIosSdkRule.setSeverity(ComplianceEngineConstant.SEVERITY_BLOCKER);
+        minIosSdkRule.setEvaluatorType(ComplianceEngineConstant.EVAL_MIN_IOS_SDK);
+        minIosSdkRule.setCondition(objectMapper.readTree("{\"minIosSdk\":\"18.0\"}"));
+        minIosSdkRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
+
+        RuleDefinitionModel privacyUrlRule = new RuleDefinitionModel();
+        privacyUrlRule.setId(202L);
+        privacyUrlRule.setRuleCode("PRIVACY_POLICY_URL_UNREACHABLE");
+        privacyUrlRule.setPillar(ComplianceEngineConstant.PILLAR_PRIVACY_LAW);
+        privacyUrlRule.setPlatform("both");
+        privacyUrlRule.setSeverity(ComplianceEngineConstant.SEVERITY_BLOCKER);
+        privacyUrlRule.setEvaluatorType(ComplianceEngineConstant.EVAL_PRIVACY_POLICY_PROBE);
+        privacyUrlRule.setCondition(objectMapper.readTree("{\"requireHttps\":true}"));
+        privacyUrlRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
+
+        RuleDefinitionModel ugcRule = new RuleDefinitionModel();
+        ugcRule.setId(203L);
+        ugcRule.setRuleCode("CONTENT_UGC_AI_MODERATION_REQUIRED");
+        ugcRule.setPillar(ComplianceEngineConstant.PILLAR_STORE_READINESS);
+        ugcRule.setPlatform("both");
+        ugcRule.setSeverity(ComplianceEngineConstant.SEVERITY_BLOCKER);
+        ugcRule.setEvaluatorType(ComplianceEngineConstant.EVAL_BOOLEAN_CONFIG_CONFLICT);
+        ugcRule.setCondition(objectMapper.readTree(
+                "{\"whenQuestionnaireTrue\":\"hasUgcOrAiContent\",\"requireQuestionnaireTrue\":\"hasContentModerationFlow\"}"));
+        ugcRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
+
+        RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
+                "2026.12.1",
+                Instant.now(),
+                base.getSdks(),
+                base.getSdkByCode(),
+                Arrays.asList(minIosSdkRule, privacyUrlRule, ugcRule),
+                Collections.emptyMap());
+
+        ScanRequestDTO request = new ScanRequestDTO();
+        request.setPlatform("ios");
+        request.setAppIdentifier("com.demo.ugcapp");
+        request.setIosBuildSdkVersion("17.5");
+        request.setPrivacyPolicyUrl("http://example.com/privacy");
+        request.setHasUgcOrAiContent(Boolean.TRUE);
+        request.setHasContentModerationFlow(Boolean.FALSE);
+
+        ComplianceRuleEngine.EvaluationResult eval =
+                ruleEngine.evaluate(request, Collections.emptyList(), null, snapshot, "zh");
+        List<String> hitCodes = eval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertTrue(hitCodes.contains("STORE_IOS_MIN_SDK_VERSION"));
+        Assertions.assertTrue(hitCodes.contains("PRIVACY_POLICY_URL_UNREACHABLE"));
+        Assertions.assertTrue(hitCodes.contains("CONTENT_UGC_AI_MODERATION_REQUIRED"));
+    }
+
     private RuleEngineSnapshot buildTestSnapshot() throws Exception {
         SdkCatalogModel stripe = new SdkCatalogModel();
         stripe.setId(1L);

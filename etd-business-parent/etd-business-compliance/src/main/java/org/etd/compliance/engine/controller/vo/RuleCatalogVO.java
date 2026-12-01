@@ -14,6 +14,7 @@ public class RuleCatalogVO {
     private String platform;
     private String severity;
     private String guidelineRef;
+    private String officialDocUrl;
     private String evaluatorType;
     private List<String> targetMarkets;
     private Boolean freePreview;

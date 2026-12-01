@@ -64,6 +64,47 @@ public class DomainComplianceProber {
         return result;
     }
 
+    /** 探测隐私政策页面 URL 是否采用 HTTPS 且公网可达（带 DNS SSRF 防护）。 */
+    public void probePrivacyPolicyUrl(String rawUrl, AppAdsTxtProbeVO target) {
+        if (rawUrl == null || rawUrl.isBlank() || target == null) {
+            return;
+        }
+        String trimmed = rawUrl.trim();
+        target.setPrivacyPolicyUrl(trimmed);
+        URI uri = parseSafeUri(trimmed);
+        if (uri == null || uri.getHost() == null) {
+            target.setPrivacyPolicyError("Invalid privacy policy URL format");
+            return;
+        }
+        boolean isHttps = "https".equalsIgnoreCase(uri.getScheme());
+        target.setPrivacyPolicyHttps(isHttps);
+        if (!isHttps) {
+            target.setPrivacyPolicyError("Privacy policy URL must use HTTPS");
+            return;
+        }
+        if (!isPublicHostSafe(uri.getHost())) {
+            target.setPrivacyPolicyError("Blocked non-public or unresolvable host (SSRF protection)");
+            return;
+        }
+        HttpFetchResult fetch = fetchText(trimmed);
+        target.setPrivacyPolicyHttpStatus(fetch.statusCode);
+        boolean reachable = fetch.statusCode >= 200 && fetch.statusCode < 400;
+        target.setPrivacyPolicyReachable(reachable);
+        if (fetch.error != null) {
+            target.setPrivacyPolicyError(fetch.error);
+        } else if (!reachable) {
+            target.setPrivacyPolicyError("HTTP " + fetch.statusCode);
+        }
+    }
+
+    private URI parseSafeUri(String rawUrl) {
+        try {
+            return URI.create(rawUrl);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     private String normalizeDomain(String rawDomain) {
         if (rawDomain == null || rawDomain.isBlank()) {
             return null;

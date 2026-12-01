@@ -16,4 +16,10 @@ public class AppAdsTxtProbeVO {
     private List<String> foundAdDomains = new ArrayList<String>();
     private List<String> missingAdDomains = new ArrayList<String>();
     private String errorMessage;
+
+    private String privacyPolicyUrl;
+    private boolean privacyPolicyHttps;
+    private boolean privacyPolicyReachable;
+    private int privacyPolicyHttpStatus;
+    private String privacyPolicyError;
 }

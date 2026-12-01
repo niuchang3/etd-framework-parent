@@ -15,6 +15,30 @@ import org.springframework.stereotype.Component;
 @Component
 public class SdkFingerprintMatcher {
 
+    /** 纯平台基础库与编译/网络工具前缀，不涉及隐私、广告或支付合规，不计入未知 SDK 统计。 */
+    private static final List<String> IGNORED_UNKNOWN_PREFIXES = List.of(
+            "androidx.",
+            "android.support.",
+            "kotlin.",
+            "kotlin_",
+            "kotlinx.",
+            "kotlinx_",
+            "org.jetbrains.",
+            "com.google.android.material",
+            "com.google.dagger",
+            "com.google.guava",
+            "com.google.code.gson",
+            "com.squareup.okio",
+            "com.squareup.okhttp3",
+            "com.squareup.retrofit2",
+            "com.fasterxml.jackson",
+            "io.reactivex",
+            "org.apache.",
+            "org.slf4j",
+            "javax.",
+            "jakarta."
+    );
+
     /** 匹配输入依赖列表，返回命中的 SDK 与未命中的未知标识。 */
     public MatchResult match(String platform, List<String> rawDependencies, RuleEngineSnapshot snapshot) {
         Map<String, DetectedSdkVO> matchedMap = new LinkedHashMap<String, DetectedSdkVO>();
@@ -29,7 +53,9 @@ public class SdkFingerprintMatcher {
             ParsedDependency parsed = parseDependency(rawItem.trim());
             SdkCatalogModel matchedSdk = findSdk(parsed.name, snapshot.getSdks());
             if (matchedSdk == null) {
-                unknownList.add(parsed.name);
+                if (!shouldIgnoreUnknown(parsed.name)) {
+                    unknownList.add(parsed.name);
+                }
                 continue;
             }
             if (!matchedMap.containsKey(matchedSdk.getSdkCode())) {
@@ -38,6 +64,23 @@ public class SdkFingerprintMatcher {
             }
         }
         return new MatchResult(new ArrayList<DetectedSdkVO>(matchedMap.values()), unknownList);
+    }
+
+    /** 判断未命中的依赖是否为无害基础框架或异常脏 token，避免污染未知 SDK 统计表。 */
+    public boolean shouldIgnoreUnknown(String dependencyName) {
+        if (dependencyName == null || dependencyName.length() < 3 || dependencyName.length() > 120) {
+            return true;
+        }
+        if (dependencyName.contains(" ") || dependencyName.contains("'") || dependencyName.contains(":")) {
+            return true;
+        }
+        String lowerName = dependencyName.toLowerCase(Locale.ROOT);
+        for (String prefix : IGNORED_UNKNOWN_PREFIXES) {
+            if (lowerName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ParsedDependency parseDependency(String rawItem) {

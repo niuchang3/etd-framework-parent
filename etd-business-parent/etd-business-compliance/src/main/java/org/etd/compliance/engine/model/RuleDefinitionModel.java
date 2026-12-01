@@ -15,6 +15,7 @@ public class RuleDefinitionModel {
     private String platform;
     private String severity;
     private String guidelineRef;
+    private String officialDocUrl;
     private String evaluatorType;
     private JsonNode condition;
     private List<String> targetMarkets;
