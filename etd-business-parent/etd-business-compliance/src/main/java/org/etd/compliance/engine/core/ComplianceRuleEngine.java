@@ -141,7 +141,414 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_PRIVACY_POLICY_PROBE.equals(type)) {
             return evalPrivacyPolicyProbe(request, probeResult);
         }
+        if (ComplianceEngineConstant.EVAL_SECRET_LEAK_CHECK.equals(type)) {
+            return evalSecretLeakCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_EXPORTED_COMPONENT_CHECK.equals(type)) {
+            return evalExportedComponentCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_DEBUG_SIGN_DEV_ENDPOINT.equals(type)) {
+            return evalDebugSignOrDevEndpoint(request);
+        }
+        if (ComplianceEngineConstant.EVAL_ELF_16KB_CHECK.equals(type)) {
+            return evalElf16KbCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_DEEP_LINK_PROBE.equals(type)) {
+            return evalDeepLinkProbe(request, probeResult);
+        }
+        if (ComplianceEngineConstant.EVAL_METADATA_TERMS_CHECK.equals(type)) {
+            return evalMetadataTermsCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_VERTICAL_COMPLIANCE_CHECK.equals(type)) {
+            return evalVerticalComplianceCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_DEEPLINK_SCHEME_AUDIT.equals(type)) {
+            return evalDeepLinkSchemeAudit(request);
+        }
+        if (ComplianceEngineConstant.EVAL_FAMILIES_ADS_WHITELIST.equals(type)) {
+            return evalFamiliesAdsWhitelist(cond, request, detectedSdks);
+        }
+        if (ComplianceEngineConstant.EVAL_AD_TEST_MODE_CHECK.equals(type)) {
+            return evalAdTestModeCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_REGIONAL_EXTERNAL_PAYMENT.equals(type)) {
+            return evalRegionalExternalPayment(request, detectedSdks);
+        }
+        if (ComplianceEngineConstant.EVAL_PRIVACY_SANDBOX_ADATTRIBUTION.equals(type)) {
+            return evalPrivacySandboxAndAdAttribution(request, detectedSdks);
+        }
+        if (ComplianceEngineConstant.EVAL_IOS_SDK_SIGNATURE.equals(type)) {
+            return evalIosSdkSignature(request);
+        }
+        if (ComplianceEngineConstant.EVAL_IOS_LOCAL_NETWORK.equals(type)) {
+            return evalIosLocalNetwork(request);
+        }
+        if (ComplianceEngineConstant.EVAL_ANDROID_FGS_MATCH.equals(type)) {
+            return evalAndroidFgsMatch(request);
+        }
+        if (ComplianceEngineConstant.EVAL_ANDROID_SAFETYNET.equals(type)) {
+            return evalAndroidSafetyNet(request);
+        }
+        if (ComplianceEngineConstant.EVAL_ANDROID_EDGE_LARGE_SCREEN.equals(type)) {
+            return evalAndroidEdgeAndLargeScreen(request);
+        }
+        if (ComplianceEngineConstant.EVAL_MIN_IOS_OS_VERSION.equals(type)) {
+            return evalMinIosOsVersion(cond, request);
+        }
         return null;
+    }
+
+    private Map<String, String> evalMinIosOsVersion(JsonNode cond, ScanRequestDTO request) {
+        String currentOs = request.getIosMinimumOsVersion();
+        if (currentOs == null || currentOs.isBlank()) {
+            return null;
+        }
+        String minOs = cond.path("minOsVersion").asText("13.0");
+        if (compareMajorMinor(currentOs, minOs) >= 0) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("currentMinOs", currentOs.trim());
+        params.put("requiredMinOs", minOs);
+        return params;
+    }
+
+    private Map<String, String> evalIosSdkSignature(ScanRequestDTO request) {
+        List<String> unsigned = request.getUnsignedSdkFrameworks();
+        if (unsigned == null || unsigned.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("unsignedFrameworks", String.join(", ", unsigned));
+        return params;
+    }
+
+    private Map<String, String> evalIosLocalNetwork(ScanRequestDTO request) {
+        List<String> bonjour = request.getBonjourServices();
+        if (bonjour == null || bonjour.isEmpty()) {
+            return null;
+        }
+        Map<String, String> keys = request.getManifestKeys();
+        boolean hasDesc = keys != null
+                && keys.containsKey("NSLocalNetworkUsageDescription")
+                && !keys.get("NSLocalNetworkUsageDescription").isBlank();
+        if (hasDesc) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("bonjourServices", String.join(", ", bonjour));
+        return params;
+    }
+
+    private Map<String, String> evalAndroidFgsMatch(ScanRequestDTO request) {
+        if (!hasPermission(request, "android.permission.FOREGROUND_SERVICE")) {
+            return null;
+        }
+        boolean hasGranularPerm = false;
+        if (request.getPermissions() != null) {
+            for (String p : request.getPermissions()) {
+                if (p != null && p.startsWith("android.permission.FOREGROUND_SERVICE_")) {
+                    hasGranularPerm = true;
+                    break;
+                }
+            }
+        }
+        boolean hasFgsType = request.getForegroundServiceTypes() != null
+                && !request.getForegroundServiceTypes().isEmpty();
+        if (hasGranularPerm && hasFgsType) {
+            return null;
+        }
+        List<String> reasons = new ArrayList<String>();
+        if (!hasGranularPerm) {
+            reasons.add("missing granular android.permission.FOREGROUND_SERVICE_*");
+        }
+        if (!hasFgsType) {
+            reasons.add("missing android:foregroundServiceType on <service>");
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("fgsIssues", String.join("; ", reasons));
+        return params;
+    }
+
+    private Map<String, String> evalAndroidSafetyNet(ScanRequestDTO request) {
+        if (!Boolean.TRUE.equals(request.getUsesDeprecatedSafetyNet())) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("detail", "SafetyNet Attestation API detected");
+        return params;
+    }
+
+    private Map<String, String> evalAndroidEdgeAndLargeScreen(ScanRequestDTO request) {
+        if (!Boolean.TRUE.equals(request.getLocksOrientationOrNonResizable())) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("detail", "resizeableActivity=false or locked screenOrientation");
+        return params;
+    }
+
+    private Map<String, String> evalFamiliesAdsWhitelist(
+            JsonNode cond, ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        if (!Boolean.TRUE.equals(request.getTargetsChildrenUnder13())) {
+            return null;
+        }
+        Set<String> certified = new LinkedHashSet<String>();
+        JsonNode listNode = cond.path("certifiedSdkCodes");
+        if (listNode.isArray()) {
+            for (JsonNode item : listNode) {
+                certified.add(item.asText().toLowerCase(Locale.ROOT));
+            }
+        }
+        List<String> nonCertified = new ArrayList<String>();
+        for (DetectedSdkVO sdk : detectedSdks) {
+            if (!ComplianceEngineConstant.CATEGORY_AD_NETWORK.equalsIgnoreCase(sdk.getSdkCategory())) {
+                continue;
+            }
+            if (!certified.contains(sdk.getSdkCode().toLowerCase(Locale.ROOT))) {
+                nonCertified.add(sdk.getSdkName());
+            }
+        }
+        if (nonCertified.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("nonCertifiedSdks", String.join(", ", nonCertified));
+        return params;
+    }
+
+    private Map<String, String> evalAdTestModeCheck(ScanRequestDTO request) {
+        List<String> indicators = request.getAdTestModeIndicators();
+        if (indicators == null || indicators.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("adTestIndicators", String.join(", ", indicators));
+        return params;
+    }
+
+    private Map<String, String> evalRegionalExternalPayment(
+            ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        if (!ComplianceEngineConstant.GOODS_DIGITAL.equalsIgnoreCase(request.getBusinessGoodsType())) {
+            return null;
+        }
+        if (!hasSdkCategory(detectedSdks, ComplianceEngineConstant.CATEGORY_THIRD_PARTY_PAYMENT)) {
+            return null;
+        }
+        List<String> markets = request.getTargetMarkets();
+        if (markets == null || markets.isEmpty()) {
+            return null;
+        }
+        boolean hasEea = containsMarket(markets, "EEA");
+        boolean hasKr = containsMarket(markets, "KR");
+        boolean hasUs = containsMarket(markets, "US");
+        if (ComplianceEngineConstant.PLATFORM_IOS.equalsIgnoreCase(request.getPlatform()) && hasEea) {
+            List<String> ents = request.getEntitlements();
+            boolean hasLinkEnt = ents != null && (ents.contains("com.apple.developer.storekit.external-purchase-link")
+                    || ents.contains("com.apple.developer.storekit.external-purchase"));
+            if (!hasLinkEnt) {
+                Map<String, String> params = new HashMap<String, String>();
+                params.put("region", "EEA (iOS DMA)");
+                params.put("requirement", "com.apple.developer.storekit.external-purchase-link entitlement");
+                return params;
+            }
+        }
+        if (ComplianceEngineConstant.PLATFORM_ANDROID.equalsIgnoreCase(request.getPlatform())
+                && (hasEea || hasKr || hasUs)
+                && !Boolean.TRUE.equals(request.getHasGoogleExternalBillingDeclared())) {
+            Map<String, String> params = new HashMap<String, String>();
+            params.put("region", hasEea ? "EEA" : (hasKr ? "KR" : "US"));
+            params.put("requirement", "Google Play User Choice Billing / External Transaction API declaration");
+            return params;
+        }
+        return null;
+    }
+
+    private boolean containsMarket(List<String> markets, String target) {
+        for (String m : markets) {
+            if (target.equalsIgnoreCase(m)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, String> evalPrivacySandboxAndAdAttribution(
+            ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        if (!hasSdkCategory(detectedSdks, ComplianceEngineConstant.CATEGORY_AD_NETWORK)) {
+            return null;
+        }
+        if (ComplianceEngineConstant.PLATFORM_IOS.equalsIgnoreCase(request.getPlatform())) {
+            Map<String, String> keys = request.getManifestKeys();
+            boolean hasEndpoint = keys != null && keys.containsKey("NSAdvertisingAttributionReportEndpoint")
+                    && !keys.get("NSAdvertisingAttributionReportEndpoint").isBlank();
+            if (!hasEndpoint) {
+                Map<String, String> params = new HashMap<String, String>();
+                params.put("detail", "NSAdvertisingAttributionReportEndpoint (AdAttributionKit / SKAN 4.0)");
+                return params;
+            }
+            return null;
+        }
+        if (ComplianceEngineConstant.PLATFORM_ANDROID.equalsIgnoreCase(request.getPlatform())) {
+            boolean hasAdServices = hasPermission(request, "android.permission.ACCESS_ADSERVICES_AD_ID")
+                    || hasPermission(request, "android.permission.ACCESS_ADSERVICES_ATTRIBUTION")
+                    || hasPermission(request, "android.permission.ACCESS_ADSERVICES_TOPICS");
+            if (hasAdServices) {
+                Map<String, String> params = new HashMap<String, String>();
+                params.put("detail", "ACCESS_ADSERVICES_* permissions detected (Google Privacy Sandbox on Android)");
+                return params;
+            }
+        }
+        return null;
+    }
+
+    private Map<String, String> evalDeepLinkSchemeAudit(ScanRequestDTO request) {
+        List<String> issues = new ArrayList<String>();
+        List<String> riskySchemes = List.of(
+                "myapp", "example", "test", "demo", "exp", "app", "open", "pay", "localhost", "your_scheme");
+        if (request.getRegisteredUrlSchemes() != null) {
+            for (String scheme : request.getRegisteredUrlSchemes()) {
+                if (scheme == null || scheme.isBlank()) {
+                    continue;
+                }
+                String lower = scheme.trim().toLowerCase(Locale.ROOT);
+                if (riskySchemes.contains(lower) || lower.contains("your_app_id") || lower.contains("placeholder")) {
+                    issues.add("risky/placeholder scheme: " + scheme + "://");
+                }
+            }
+        }
+        if (request.getUnverifiedHttpLinkHosts() != null && !request.getUnverifiedHttpLinkHosts().isEmpty()) {
+            issues.add("missing android:autoVerify=true for hosts: "
+                    + String.join(", ", request.getUnverifiedHttpLinkHosts()));
+        }
+        if (issues.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("deepLinkIssues", String.join("; ", issues));
+        return params;
+    }
+
+    private Map<String, String> evalSecretLeakCheck(ScanRequestDTO request) {
+        List<String> secrets = request.getDetectedSecretTypes();
+        if (secrets == null || secrets.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("secretList", String.join(", ", secrets));
+        return params;
+    }
+
+    private Map<String, String> evalExportedComponentCheck(ScanRequestDTO request) {
+        List<String> components = request.getUnprotectedExportedComponents();
+        if (components == null || components.isEmpty()) {
+            return null;
+        }
+        List<String> preview = components.size() > 8 ? components.subList(0, 8) : components;
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("exportedCount", String.valueOf(components.size()));
+        params.put("exportedComponents", String.join(", ", preview));
+        return params;
+    }
+
+    private Map<String, String> evalDebugSignOrDevEndpoint(ScanRequestDTO request) {
+        List<String> issues = new ArrayList<String>();
+        if (Boolean.TRUE.equals(request.getDebugSigned())) {
+            issues.add("Android Debug Certificate (CN=Android Debug)");
+        }
+        if (request.getDevEndpoints() != null && !request.getDevEndpoints().isEmpty()) {
+            issues.addAll(request.getDevEndpoints());
+        }
+        if (issues.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("debugIssues", String.join(", ", issues));
+        return params;
+    }
+
+    private Map<String, String> evalElf16KbCheck(ScanRequestDTO request) {
+        List<String> unaligned = request.getUnaligned16KbSoLibs();
+        if (unaligned == null || unaligned.isEmpty()) {
+            return null;
+        }
+        List<String> preview = unaligned.size() > 8 ? unaligned.subList(0, 8) : unaligned;
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("unalignedCount", String.valueOf(unaligned.size()));
+        params.put("unalignedLibs", String.join(", ", preview));
+        return params;
+    }
+
+    private Map<String, String> evalDeepLinkProbe(ScanRequestDTO request, AppAdsTxtProbeVO probeResult) {
+        if (!Boolean.TRUE.equals(request.getCheckDeepLinks())) {
+            return null;
+        }
+        if (request.getDeveloperDomain() == null || request.getDeveloperDomain().isBlank()) {
+            return null;
+        }
+        if (probeResult == null) {
+            return null;
+        }
+        if (probeResult.isDeepLinkReachable() && probeResult.isDeepLinkAppIdMatched()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("wellKnownUrl", probeResult.getDeepLinkWellKnownUrl() == null ? "" : probeResult.getDeepLinkWellKnownUrl());
+        String err = probeResult.getDeepLinkError();
+        params.put("reason", err == null || err.isBlank() ? "unreachable or app ID mismatch" : err);
+        return params;
+    }
+
+    private Map<String, String> evalMetadataTermsCheck(ScanRequestDTO request) {
+        String text = request.getStoreDescriptionText();
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        List<String> matched = new ArrayList<String>();
+        if (ComplianceEngineConstant.PLATFORM_IOS.equalsIgnoreCase(request.getPlatform())) {
+            collectMatchedWords(lower, List.of("android", "google play", "apk", "play store"), matched);
+        } else if (ComplianceEngineConstant.PLATFORM_ANDROID.equalsIgnoreCase(request.getPlatform())) {
+            collectMatchedWords(lower, List.of("app store", "iphone", "ipad", "testflight"), matched);
+        }
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("matchedTerms", String.join(", ", matched));
+        return params;
+    }
+
+    private void collectMatchedWords(String lowerText, List<String> forbiddenWords, List<String> matched) {
+        for (String word : forbiddenWords) {
+            if (lowerText.contains(word)) {
+                matched.add(word);
+            }
+        }
+    }
+
+    private Map<String, String> evalVerticalComplianceCheck(ScanRequestDTO request) {
+        Set<String> verticals = new LinkedHashSet<String>();
+        if (request.getVerticalCategories() != null) {
+            for (String v : request.getVerticalCategories()) {
+                if (v != null && !v.isBlank()) {
+                    verticals.add(v.trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        if (request.getPermissions() != null) {
+            for (String perm : request.getPermissions()) {
+                if (perm != null && perm.toLowerCase(Locale.ROOT).startsWith("android.permission.health.")) {
+                    verticals.add("HEALTH");
+                }
+            }
+        }
+        if (verticals.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("verticals", String.join(", ", verticals));
+        return params;
     }
 
     private Map<String, String> evalMinIosSdk(JsonNode cond, ScanRequestDTO request) {
@@ -149,7 +556,7 @@ public class ComplianceRuleEngine {
         if (currentVersion == null || currentVersion.isBlank()) {
             return null;
         }
-        String minIosSdk = cond.path("minIosSdk").asText("18.0");
+        String minIosSdk = cond.path("minIosSdk").asText("26.0");
         if (compareMajorMinor(currentVersion, minIosSdk) >= 0) {
             return null;
         }
@@ -261,7 +668,7 @@ public class ComplianceRuleEngine {
     }
 
     private Map<String, String> evalMinTargetSdk(JsonNode cond, ScanRequestDTO request) {
-        int minSdk = cond.path("minTargetSdk").asInt(35);
+        int minSdk = cond.path("minTargetSdk").asInt(36);
         Integer currentSdk = request.getTargetSdkVersion();
         if (currentSdk == null || currentSdk >= minSdk) {
             return null;
@@ -305,15 +712,24 @@ public class ComplianceRuleEngine {
             }
             return null;
         }
-        if (cond.path("requireConsentModeV2Keys").asBoolean(false)) {
-            if (!hasAnySdkCode(detectedSdks, cond.path("whenHasAnySdk"))) {
-                return null;
-            }
-            boolean hasCmp = hasSdkCategory(detectedSdks, cond.path("requireAnySdkCategory").asText());
-            boolean hasV2Keys = Boolean.TRUE.equals(request.getHasConsentModeV2Keys());
-            if (!hasCmp || !hasV2Keys) {
-                return new HashMap<String, String>();
-            }
+        if (cond.has("requireCmpForSdks") || cond.has("requireConsentModeV2ForSdks")) {
+            return evalEeaConsentRequirements(cond, request, detectedSdks);
+        }
+        return null;
+    }
+
+    private Map<String, String> evalEeaConsentRequirements(
+            JsonNode cond, ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        boolean needsCmp = hasAnySdkCode(detectedSdks, cond.path("requireCmpForSdks"));
+        boolean needsV2 = hasAnySdkCode(detectedSdks, cond.path("requireConsentModeV2ForSdks"));
+        if (!needsCmp && !needsV2) {
+            return null;
+        }
+        String cmpCategory = cond.path("requireAnySdkCategory").asText(ComplianceEngineConstant.CATEGORY_CMP);
+        boolean missingCmp = needsCmp && !hasSdkCategory(detectedSdks, cmpCategory);
+        boolean missingV2 = needsV2 && !Boolean.TRUE.equals(request.getHasConsentModeV2Keys());
+        if (missingCmp || missingV2) {
+            return new HashMap<String, String>();
         }
         return null;
     }
@@ -373,6 +789,10 @@ public class ComplianceRuleEngine {
             boolean reqFlag = readBooleanFlag(request, cond.path("requireQuestionnaireTrue").asText());
             return (whenFlag && !reqFlag) ? new HashMap<String, String>() : null;
         }
+        if (cond.has("requireQuestionnaireTrue")) {
+            boolean reqFlag = readBooleanFlag(request, cond.path("requireQuestionnaireTrue").asText());
+            return !reqFlag ? new HashMap<String, String>() : null;
+        }
         if (cond.has("hasSdkCode") && cond.has("forbiddenTrueConfigKey")) {
             if (hasSdkCode(detectedSdks, cond.path("hasSdkCode").asText())
                     && Boolean.TRUE.equals(request.getFacebookAutoLogAppEventsEnabled())) {
@@ -430,6 +850,10 @@ public class ComplianceRuleEngine {
             return hasArm64 ? null : new HashMap<String, String>();
         }
         if (cond.path("warn16KbAlignmentWhenNativeLibsPresent").asBoolean(false)) {
+            if (cond.path("skipWhenBinaryMode").asBoolean(false)
+                    && "binary".equalsIgnoreCase(request.getInputMode())) {
+                return null;
+            }
             return new HashMap<String, String>();
         }
         return null;
@@ -626,6 +1050,42 @@ public class ComplianceRuleEngine {
         }
         if ("hasContentModerationFlow".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasContentModerationFlow());
+        }
+        if ("usPrivacySignalConfigured".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getUsPrivacySignalConfigured());
+        }
+        if ("usesStoreKit1".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getUsesStoreKit1());
+        }
+        if ("hasAssnV2Configured".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAssnV2Configured());
+        }
+        if ("hasChinaIcpFiling".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasChinaIcpFiling());
+        }
+        if ("isGameApp".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getIsGameApp());
+        }
+        if ("hasChinaGameIsbn".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasChinaGameIsbn());
+        }
+        if ("hasRegionalPrivacyCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasRegionalPrivacyCompliance());
+        }
+        if ("hasEaaAccessibilityChecked".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasEaaAccessibilityChecked());
+        }
+        if ("isWebViewWrapper".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getIsWebViewWrapper());
+        }
+        if ("hasDemoAccountReady".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasDemoAccountReady());
+        }
+        if ("idfaCollectedAfterAtt".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getIdfaCollectedAfterAtt());
+        }
+        if ("isNewPersonalPlayAccount".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getIsNewPersonalPlayAccount());
         }
         return false;
     }

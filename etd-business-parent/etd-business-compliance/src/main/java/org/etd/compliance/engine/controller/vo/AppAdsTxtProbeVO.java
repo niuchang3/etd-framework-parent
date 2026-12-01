@@ -22,4 +22,9 @@ public class AppAdsTxtProbeVO {
     private boolean privacyPolicyReachable;
     private int privacyPolicyHttpStatus;
     private String privacyPolicyError;
+
+    private String deepLinkWellKnownUrl;
+    private boolean deepLinkReachable;
+    private boolean deepLinkAppIdMatched;
+    private String deepLinkError;
 }

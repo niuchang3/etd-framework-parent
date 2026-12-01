@@ -10,10 +10,13 @@ import org.etd.compliance.engine.controller.dto.ProbeDomainRequestDTO;
 import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
 import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
 import org.etd.compliance.engine.controller.vo.EngineStatusVO;
+import org.etd.compliance.engine.controller.vo.PolicySourceCheckResultVO;
 import org.etd.compliance.engine.controller.vo.RuleCatalogVO;
 import org.etd.compliance.engine.controller.vo.ScanReportVO;
 import org.etd.compliance.engine.core.DomainComplianceProber;
 import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
+import org.etd.compliance.engine.entity.CompliancePolicySourceEntity;
+import org.etd.compliance.engine.entity.ComplianceScanHistoryEntity;
 import org.etd.compliance.engine.entity.ComplianceUnknownSdkStatEntity;
 import org.etd.compliance.engine.mapper.ComplianceUnknownSdkStatMapper;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
@@ -21,6 +24,7 @@ import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
 import org.etd.compliance.engine.model.SdkCatalogModel;
 import org.etd.compliance.engine.service.ComplianceScanService;
+import org.etd.compliance.engine.service.PolicySourceMonitorService;
 import org.etd.framework.common.core.model.ResultModel;
 import org.etd.framework.starter.log.annotation.AutoLog;
 import org.springframework.validation.annotation.Validated;
@@ -43,6 +47,7 @@ public class ComplianceEngineController {
     private final DomainComplianceProber domainProber;
     private final RuleEngineSnapshotManager snapshotManager;
     private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
+    private final PolicySourceMonitorService policySourceMonitorService;
 
     /** 执行一次完整合规预检扫描并返回 4 支柱诊断报告与交付物。 */
     @AutoLog("执行合规预检扫描")
@@ -109,6 +114,30 @@ public class ComplianceEngineController {
         query.last("limit " + safeLimit);
         List<ComplianceUnknownSdkStatEntity> list = unknownSdkStatMapper.selectList(query);
         return ResultModel.success(list);
+    }
+
+    /** 查询合规扫描历史记录与复查趋势（支持按包名筛选）。 */
+    @GetMapping("/scans/history")
+    public ResultModel<List<ComplianceScanHistoryEntity>> listScanHistory(
+            @RequestParam(required = false) String appIdentifier,
+            @RequestParam(defaultValue = "50") int limit) {
+        List<ComplianceScanHistoryEntity> history = scanService.listScanHistory(appIdentifier, limit);
+        return ResultModel.success(history);
+    }
+
+    /** 查询全部官方政策监控源状态。 */
+    @GetMapping("/policy-sources")
+    public ResultModel<List<CompliancePolicySourceEntity>> listPolicySources() {
+        List<CompliancePolicySourceEntity> sources = policySourceMonitorService.listPolicySources();
+        return ResultModel.success(sources);
+    }
+
+    /** 手动触发全部官方政策源即时巡检与 SHA-256 变更比对。 */
+    @AutoLog("巡检官方政策变更源")
+    @PostMapping("/policy-sources/check")
+    public ResultModel<List<PolicySourceCheckResultVO>> checkPolicySources() {
+        List<PolicySourceCheckResultVO> results = policySourceMonitorService.checkAllSources();
+        return ResultModel.success(results);
     }
 
     private EngineStatusVO toStatusVO(RuleEngineSnapshot snapshot) {

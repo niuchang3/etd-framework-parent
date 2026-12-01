@@ -52,7 +52,10 @@ class ComplianceRuleEngineTest {
 
         ArtifactsBundleVO artifacts = artifactGenerator.generate(request, match.getDetectedSdks(), snapshot);
         Assertions.assertTrue(artifacts.getApplePrivacyManifestXml().contains("NSPrivacyCollectedDataTypePaymentInfo"));
-        Assertions.assertTrue(artifacts.getGoogleDataSafetyCsv().contains("PSL_DATA_TYPE_COLLECTED,USER_PAYMENT_INFO,TRUE"));
+        Assertions.assertTrue(artifacts.getGoogleDataSafetyCsv()
+                .contains("Question ID,Response ID,Answer requirement,Question label,Response value"));
+        Assertions.assertTrue(artifacts.getGoogleDataSafetyCsv()
+                .contains("PSL_DATA_TYPE_COLLECTED,USER_PAYMENT_INFO,MULTIPLE_CHOICE,Collected data type: USER_PAYMENT_INFO,TRUE"));
     }
 
     @Test
@@ -96,7 +99,7 @@ class ComplianceRuleEngineTest {
         minIosSdkRule.setPlatform("ios");
         minIosSdkRule.setSeverity(ComplianceEngineConstant.SEVERITY_BLOCKER);
         minIosSdkRule.setEvaluatorType(ComplianceEngineConstant.EVAL_MIN_IOS_SDK);
-        minIosSdkRule.setCondition(objectMapper.readTree("{\"minIosSdk\":\"18.0\"}"));
+        minIosSdkRule.setCondition(objectMapper.readTree("{\"minIosSdk\":\"26.0\"}"));
         minIosSdkRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
 
         RuleDefinitionModel privacyUrlRule = new RuleDefinitionModel();
@@ -131,7 +134,7 @@ class ComplianceRuleEngineTest {
         ScanRequestDTO request = new ScanRequestDTO();
         request.setPlatform("ios");
         request.setAppIdentifier("com.demo.ugcapp");
-        request.setIosBuildSdkVersion("17.5");
+        request.setIosBuildSdkVersion("18.5");
         request.setPrivacyPolicyUrl("http://example.com/privacy");
         request.setHasUgcOrAiContent(Boolean.TRUE);
         request.setHasContentModerationFlow(Boolean.FALSE);
@@ -142,6 +145,88 @@ class ComplianceRuleEngineTest {
         Assertions.assertTrue(hitCodes.contains("STORE_IOS_MIN_SDK_VERSION"));
         Assertions.assertTrue(hitCodes.contains("PRIVACY_POLICY_URL_UNREACHABLE"));
         Assertions.assertTrue(hitCodes.contains("CONTENT_UGC_AI_MODERATION_REQUIRED"));
+    }
+
+    @Test
+    void shouldMergePrivacyManifestDataTypesAndSeparateEeaConsentAndSkip16KbWarningInBinaryMode() throws Exception {
+        SdkCatalogModel firebase = new SdkCatalogModel();
+        firebase.setId(11L);
+        firebase.setSdkCode("firebase_analytics");
+        firebase.setSdkName("Firebase Analytics");
+        firebase.setSdkCategory("ANALYTICS");
+        firebase.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("FirebaseAnalytics")));
+        firebase.setApplePrivacyManifest(objectMapper.readTree(
+                "{\"collectedDataTypes\":[{\"type\":\"NSPrivacyCollectedDataTypeDeviceID\",\"linked\":false,\"tracking\":false,\"purposes\":[\"NSPrivacyCollectedDataTypePurposeAnalytics\"]}],\"requiredReasonApis\":[]}"));
+
+        SdkCatalogModel admob = new SdkCatalogModel();
+        admob.setId(12L);
+        admob.setSdkCode("google_admob");
+        admob.setSdkName("Google AdMob");
+        admob.setSdkCategory(ComplianceEngineConstant.CATEGORY_AD_NETWORK);
+        admob.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("GoogleMobileAds")));
+        admob.setApplePrivacyManifest(objectMapper.readTree(
+                "{\"collectedDataTypes\":[{\"type\":\"NSPrivacyCollectedDataTypeDeviceID\",\"linked\":false,\"tracking\":true,\"purposes\":[\"NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising\"]}],\"requiredReasonApis\":[]}"));
+
+        RuleDefinitionModel consentRule = new RuleDefinitionModel();
+        consentRule.setId(301L);
+        consentRule.setRuleCode("AD_EEA_CONSENT_MODE_V2_MISSING");
+        consentRule.setPillar(ComplianceEngineConstant.PILLAR_AD_SAFETY);
+        consentRule.setPlatform("both");
+        consentRule.setSeverity(ComplianceEngineConstant.SEVERITY_BLOCKER);
+        consentRule.setEvaluatorType(ComplianceEngineConstant.EVAL_MISSING_MANIFEST_KEY);
+        consentRule.setCondition(objectMapper.readTree(
+                "{\"requireCmpForSdks\":[\"google_admob\"],\"requireConsentModeV2ForSdks\":[\"firebase_analytics\"],\"requireAnySdkCategory\":\"CMP\"}"));
+        consentRule.setTargetMarkets(Collections.singletonList("EEA"));
+
+        RuleDefinitionModel warn16KbRule = new RuleDefinitionModel();
+        warn16KbRule.setId(302L);
+        warn16KbRule.setRuleCode("ANDROID_16KB_PAGE_SIZE_CHECK");
+        warn16KbRule.setPillar(ComplianceEngineConstant.PILLAR_STORE_READINESS);
+        warn16KbRule.setPlatform("android");
+        warn16KbRule.setSeverity(ComplianceEngineConstant.SEVERITY_WARNING);
+        warn16KbRule.setEvaluatorType(ComplianceEngineConstant.EVAL_NATIVE_LIB_CHECK);
+        warn16KbRule.setCondition(objectMapper.readTree(
+                "{\"warn16KbAlignmentWhenNativeLibsPresent\":true,\"skipWhenBinaryMode\":true}"));
+        warn16KbRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
+
+        Map<String, SdkCatalogModel> byCode = new HashMap<String, SdkCatalogModel>();
+        byCode.put(firebase.getSdkCode(), firebase);
+        byCode.put(admob.getSdkCode(), admob);
+        RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
+                "2026.12.2",
+                Instant.now(),
+                Arrays.asList(firebase, admob),
+                byCode,
+                Arrays.asList(consentRule, warn16KbRule),
+                Collections.emptyMap());
+
+        // 1. 仅接 Firebase Analytics + 已配 Consent Mode v2 键（无 CMP）：不应误报
+        ScanRequestDTO firebaseOnlyReq = new ScanRequestDTO();
+        firebaseOnlyReq.setPlatform("android");
+        firebaseOnlyReq.setInputMode("binary");
+        firebaseOnlyReq.setAppIdentifier("com.demo.analytics");
+        firebaseOnlyReq.setTargetMarkets(Collections.singletonList("EEA"));
+        firebaseOnlyReq.setHasConsentModeV2Keys(Boolean.TRUE);
+        firebaseOnlyReq.setHasNativeSoLibs(Boolean.TRUE);
+        firebaseOnlyReq.setRawDependencies(Collections.singletonList("firebase_analytics"));
+        SdkFingerprintMatcher.MatchResult fbMatch =
+                matcher.match("android", firebaseOnlyReq.getRawDependencies(), snapshot);
+        ComplianceRuleEngine.EvaluationResult fbEval =
+                ruleEngine.evaluate(firebaseOnlyReq, fbMatch.getDetectedSdks(), null, snapshot, "zh");
+        Assertions.assertTrue(fbEval.getFindings().isEmpty());
+
+        // 2. 合并 Firebase + AdMob 的 PrivacyInfo.xcprivacy：DeviceID 应保留 tracking=true 与双用途并集
+        ScanRequestDTO bothReq = new ScanRequestDTO();
+        bothReq.setPlatform("ios");
+        bothReq.setAppIdentifier("com.demo.ads");
+        bothReq.setRawDependencies(Arrays.asList("FirebaseAnalytics", "GoogleMobileAds"));
+        SdkFingerprintMatcher.MatchResult bothMatch =
+                matcher.match("ios", bothReq.getRawDependencies(), snapshot);
+        ArtifactsBundleVO artifacts = artifactGenerator.generate(bothReq, bothMatch.getDetectedSdks(), snapshot);
+        String manifestXml = artifacts.getApplePrivacyManifestXml();
+        Assertions.assertTrue(manifestXml.contains("<key>NSPrivacyCollectedDataTypeTracking</key>\n      <true/>"));
+        Assertions.assertTrue(manifestXml.contains("NSPrivacyCollectedDataTypePurposeAnalytics"));
+        Assertions.assertTrue(manifestXml.contains("NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising"));
     }
 
     private RuleEngineSnapshot buildTestSnapshot() throws Exception {

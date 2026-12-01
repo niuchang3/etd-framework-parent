@@ -23,6 +23,7 @@ public final class ComplianceEngineConstant {
     public static final String PILLAR_PRIVACY_LAW = "PRIVACY_LAW";
     public static final String PILLAR_PAYMENT = "PAYMENT";
     public static final String PILLAR_AD_SAFETY = "AD_SAFETY";
+    public static final String PILLAR_SECURITY_BINARY = "SECURITY_BINARY";
 
     public static final String CATEGORY_AD_NETWORK = "AD_NETWORK";
     public static final String CATEGORY_CMP = "CMP";
@@ -45,6 +46,24 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_MIN_IOS_SDK = "MIN_IOS_SDK";
     public static final String EVAL_REQUIRED_REASON_API_CHECK = "REQUIRED_REASON_API_CHECK";
     public static final String EVAL_PRIVACY_POLICY_PROBE = "PRIVACY_POLICY_PROBE";
+    public static final String EVAL_SECRET_LEAK_CHECK = "SECRET_LEAK_CHECK";
+    public static final String EVAL_EXPORTED_COMPONENT_CHECK = "EXPORTED_COMPONENT_CHECK";
+    public static final String EVAL_DEBUG_SIGN_DEV_ENDPOINT = "DEBUG_SIGN_DEV_ENDPOINT";
+    public static final String EVAL_ELF_16KB_CHECK = "ELF_16KB_CHECK";
+    public static final String EVAL_DEEP_LINK_PROBE = "DEEP_LINK_PROBE";
+    public static final String EVAL_METADATA_TERMS_CHECK = "METADATA_TERMS_CHECK";
+    public static final String EVAL_VERTICAL_COMPLIANCE_CHECK = "VERTICAL_COMPLIANCE_CHECK";
+    public static final String EVAL_DEEPLINK_SCHEME_AUDIT = "DEEPLINK_SCHEME_AUDIT";
+    public static final String EVAL_FAMILIES_ADS_WHITELIST = "FAMILIES_ADS_WHITELIST";
+    public static final String EVAL_AD_TEST_MODE_CHECK = "AD_TEST_MODE_CHECK";
+    public static final String EVAL_REGIONAL_EXTERNAL_PAYMENT = "REGIONAL_EXTERNAL_PAYMENT";
+    public static final String EVAL_PRIVACY_SANDBOX_ADATTRIBUTION = "PRIVACY_SANDBOX_ADATTRIBUTION";
+    public static final String EVAL_IOS_SDK_SIGNATURE = "IOS_SDK_SIGNATURE";
+    public static final String EVAL_IOS_LOCAL_NETWORK = "IOS_LOCAL_NETWORK";
+    public static final String EVAL_ANDROID_FGS_MATCH = "ANDROID_FGS_MATCH";
+    public static final String EVAL_ANDROID_SAFETYNET = "ANDROID_SAFETYNET";
+    public static final String EVAL_ANDROID_EDGE_LARGE_SCREEN = "ANDROID_EDGE_LARGE_SCREEN";
+    public static final String EVAL_MIN_IOS_OS_VERSION = "MIN_IOS_OS_VERSION";
 
     public static final String CHECK_STATUS_FAILED = "FAILED";
     public static final String CHECK_STATUS_PASSED = "PASSED";

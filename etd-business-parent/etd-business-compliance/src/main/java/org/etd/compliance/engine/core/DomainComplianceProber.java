@@ -97,6 +97,37 @@ public class DomainComplianceProber {
         }
     }
 
+    /** 探测 iOS Universal Links (apple-app-site-association) 或 Android App Links (assetlinks.json)。 */
+    public void probeDeepLinkWellKnown(
+            String rawDomain, String platform, String appIdentifier, AppAdsTxtProbeVO target) {
+        String domain = normalizeDomain(rawDomain);
+        if (domain == null || !VALID_DOMAIN_PATTERN.matcher(domain).matches() || target == null) {
+            return;
+        }
+        String path = "ios".equalsIgnoreCase(platform)
+                ? "/.well-known/apple-app-site-association"
+                : "/.well-known/assetlinks.json";
+        String wellKnownUrl = "https://" + domain + path;
+        target.setDeepLinkWellKnownUrl(wellKnownUrl);
+        if (!isPublicHostSafe(domain)) {
+            target.setDeepLinkError("Blocked non-public host (SSRF protection)");
+            return;
+        }
+        HttpFetchResult fetch = fetchText(wellKnownUrl);
+        boolean ok = fetch.statusCode == 200 && fetch.body != null && !fetch.body.isBlank();
+        target.setDeepLinkReachable(ok);
+        if (!ok) {
+            target.setDeepLinkError(fetch.error != null ? fetch.error : "HTTP " + fetch.statusCode);
+            return;
+        }
+        boolean matched = appIdentifier != null && !appIdentifier.isBlank()
+                && fetch.body.contains(appIdentifier.trim());
+        target.setDeepLinkAppIdMatched(matched);
+        if (!matched) {
+            target.setDeepLinkError("App identifier not found in well-known file");
+        }
+    }
+
     private URI parseSafeUri(String rawUrl) {
         try {
             return URI.create(rawUrl);

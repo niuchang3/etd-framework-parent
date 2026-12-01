@@ -46,7 +46,7 @@ public class ArtifactGenerator {
     }
 
     private String buildApplePrivacyManifest(List<SdkCatalogModel> sdks) {
-        Map<String, JsonNode> dataTypes = new LinkedHashMap<String, JsonNode>();
+        Map<String, MergedDataType> dataTypes = new LinkedHashMap<String, MergedDataType>();
         Map<String, Set<String>> apiReasons = new LinkedHashMap<String, Set<String>>();
         boolean hasTracking = false;
 
@@ -55,25 +55,10 @@ public class ArtifactGenerator {
             if (manifest == null || manifest.isMissingNode()) {
                 continue;
             }
-            for (JsonNode dt : manifest.path("collectedDataTypes")) {
-                String type = dt.path("type").asText();
-                if (!type.isEmpty()) {
-                    dataTypes.putIfAbsent(type, dt);
-                    if (dt.path("tracking").asBoolean(false)) {
-                        hasTracking = true;
-                    }
-                }
+            if (mergeCollectedDataTypes(manifest.path("collectedDataTypes"), dataTypes)) {
+                hasTracking = true;
             }
-            for (JsonNode api : manifest.path("requiredReasonApis")) {
-                String category = api.path("category").asText();
-                if (category.isEmpty()) {
-                    continue;
-                }
-                Set<String> reasons = apiReasons.computeIfAbsent(category, k -> new LinkedHashSet<String>());
-                for (JsonNode reason : api.path("reasons")) {
-                    reasons.add(reason.asText());
-                }
-            }
+            mergeRequiredReasonApis(manifest.path("requiredReasonApis"), apiReasons);
         }
 
         StringBuilder xml = new StringBuilder();
@@ -82,26 +67,84 @@ public class ArtifactGenerator {
                 .append("\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
         xml.append("<plist version=\"1.0\">\n<dict>\n");
         xml.append("  <key>NSPrivacyTracking</key>\n  <").append(hasTracking ? "true" : "false").append("/>\n");
-        xml.append("  <key>NSPrivacyTrackingDomains</key>\n  <array/>\n");
+        appendTrackingDomains(xml, sdks);
         appendCollectedDataTypes(xml, dataTypes);
         appendRequiredReasonApis(xml, apiReasons);
         xml.append("</dict>\n</plist>\n");
         return xml.toString();
     }
 
-    private void appendCollectedDataTypes(StringBuilder xml, Map<String, JsonNode> dataTypes) {
+    private void appendTrackingDomains(StringBuilder xml, List<SdkCatalogModel> sdks) {
+        Set<String> domains = new LinkedHashSet<String>();
+        for (SdkCatalogModel sdk : sdks) {
+            String domain = sdk.getAppAdsTxtDomain();
+            if (domain != null && !domain.isBlank()) {
+                domains.add(domain.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        if (domains.isEmpty()) {
+            xml.append("  <key>NSPrivacyTrackingDomains</key>\n  <array/>\n");
+            return;
+        }
+        xml.append("  <key>NSPrivacyTrackingDomains</key>\n  <array>\n");
+        for (String domain : domains) {
+            xml.append("    <string>").append(domain).append("</string>\n");
+        }
+        xml.append("  </array>\n");
+    }
+
+    private boolean mergeCollectedDataTypes(JsonNode nodes, Map<String, MergedDataType> target) {
+        boolean hasTracking = false;
+        for (JsonNode dt : nodes) {
+            String type = dt.path("type").asText();
+            if (type.isEmpty()) {
+                continue;
+            }
+            MergedDataType merged = target.get(type);
+            if (merged == null) {
+                merged = new MergedDataType(type);
+                target.put(type, merged);
+            }
+            boolean linked = dt.path("linked").asBoolean(false);
+            boolean tracking = dt.path("tracking").asBoolean(false);
+            merged.merge(linked, tracking, dt.path("purposes"));
+            if (tracking) {
+                hasTracking = true;
+            }
+        }
+        return hasTracking;
+    }
+
+    private void mergeRequiredReasonApis(JsonNode apis, Map<String, Set<String>> target) {
+        for (JsonNode api : apis) {
+            String category = api.path("category").asText();
+            if (category.isEmpty()) {
+                continue;
+            }
+            Set<String> reasons = target.get(category);
+            if (reasons == null) {
+                reasons = new LinkedHashSet<String>();
+                target.put(category, reasons);
+            }
+            for (JsonNode reason : api.path("reasons")) {
+                reasons.add(reason.asText());
+            }
+        }
+    }
+
+    private void appendCollectedDataTypes(StringBuilder xml, Map<String, MergedDataType> dataTypes) {
         xml.append("  <key>NSPrivacyCollectedDataTypes</key>\n  <array>\n");
-        for (JsonNode dt : dataTypes.values()) {
+        for (MergedDataType dt : dataTypes.values()) {
             xml.append("    <dict>\n");
             xml.append("      <key>NSPrivacyCollectedDataType</key>\n");
-            xml.append("      <string>").append(dt.path("type").asText()).append("</string>\n");
+            xml.append("      <string>").append(dt.type).append("</string>\n");
             xml.append("      <key>NSPrivacyCollectedDataTypeLinked</key>\n");
-            xml.append("      <").append(dt.path("linked").asBoolean(false) ? "true" : "false").append("/>\n");
+            xml.append("      <").append(dt.linked ? "true" : "false").append("/>\n");
             xml.append("      <key>NSPrivacyCollectedDataTypeTracking</key>\n");
-            xml.append("      <").append(dt.path("tracking").asBoolean(false) ? "true" : "false").append("/>\n");
+            xml.append("      <").append(dt.tracking ? "true" : "false").append("/>\n");
             xml.append("      <key>NSPrivacyCollectedDataTypePurposes</key>\n      <array>\n");
-            for (JsonNode purpose : dt.path("purposes")) {
-                xml.append("        <string>").append(purpose.asText()).append("</string>\n");
+            for (String purpose : dt.purposes) {
+                xml.append("        <string>").append(purpose).append("</string>\n");
             }
             xml.append("      </array>\n    </dict>\n");
         }
@@ -123,6 +166,7 @@ public class ArtifactGenerator {
         xml.append("  </array>\n");
     }
 
+    /** 生成对齐 Play Console 5 列规范的 Data Safety 预填参考清单（导入前请以 Play Console 最新导出模板为准）。 */
     private String buildGoogleDataSafetyCsv(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
         Set<String> collected = new LinkedHashSet<String>();
         Set<String> shared = new LinkedHashSet<String>();
@@ -138,21 +182,24 @@ public class ArtifactGenerator {
         }
 
         StringBuilder csv = new StringBuilder();
-        csv.append("Question ID,Response ID,Response value\n");
-        csv.append("PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,")
+        csv.append("Question ID,Response ID,Answer requirement,Question label,Response value\n");
+        csv.append("PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,REQUIRED,Does your app collect or share any of the required user data types?,")
                 .append(collected.isEmpty() ? "FALSE" : "TRUE").append("\n");
-        csv.append("PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT,,TRUE\n");
+        csv.append("PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT,,REQUIRED,Is all of the user data collected by your app encrypted in transit?,TRUE\n");
         boolean hasAccountDeletion = Boolean.TRUE.equals(request.getHasAccountDeletionFlow());
-        csv.append("PSL_DATA_COLLECTION_USER_REQUEST_DELETE,,")
+        csv.append("PSL_DATA_COLLECTION_USER_REQUEST_DELETE,,OPTIONAL,Do you provide a way for users to request that their data is deleted?,")
                 .append(hasAccountDeletion ? "TRUE" : "FALSE").append("\n");
         for (String dataType : collected) {
-            csv.append("PSL_DATA_TYPE_COLLECTED,").append(dataType).append(",TRUE\n");
+            csv.append("PSL_DATA_TYPE_COLLECTED,").append(dataType)
+                    .append(",MULTIPLE_CHOICE,Collected data type: ").append(dataType).append(",TRUE\n");
         }
         for (String dataType : shared) {
-            csv.append("PSL_DATA_TYPE_SHARED,").append(dataType).append(",TRUE\n");
+            csv.append("PSL_DATA_TYPE_SHARED,").append(dataType)
+                    .append(",MULTIPLE_CHOICE,Shared data type: ").append(dataType).append(",TRUE\n");
         }
         for (String purpose : purposes) {
-            csv.append("PSL_DATA_USAGE_PURPOSE,").append(purpose).append(",TRUE\n");
+            csv.append("PSL_DATA_USAGE_PURPOSE,").append(purpose)
+                    .append(",MULTIPLE_CHOICE,Data usage purpose: ").append(purpose).append(",TRUE\n");
         }
         return csv.toString();
     }
@@ -220,5 +267,33 @@ public class ArtifactGenerator {
             }
         }
         return notes.toString();
+    }
+
+    private static final class MergedDataType {
+        private final String type;
+        private boolean linked;
+        private boolean tracking;
+        private final Set<String> purposes = new LinkedHashSet<String>();
+
+        private MergedDataType(String type) {
+            this.type = type;
+        }
+
+        private void merge(boolean linkedFlag, boolean trackingFlag, JsonNode purposeNodes) {
+            if (linkedFlag) {
+                this.linked = true;
+            }
+            if (trackingFlag) {
+                this.tracking = true;
+            }
+            if (purposeNodes != null && purposeNodes.isArray()) {
+                for (JsonNode purpose : purposeNodes) {
+                    String text = purpose.asText();
+                    if (!text.isEmpty()) {
+                        this.purposes.add(text);
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 package org.etd.compliance.engine.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -20,12 +21,14 @@ import org.etd.compliance.engine.core.ComplianceRuleEngine;
 import org.etd.compliance.engine.core.DomainComplianceProber;
 import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
 import org.etd.compliance.engine.core.SdkFingerprintMatcher;
+import org.etd.compliance.engine.entity.ComplianceScanHistoryEntity;
 import org.etd.compliance.engine.entity.ComplianceUnknownSdkStatEntity;
+import org.etd.compliance.engine.mapper.ComplianceScanHistoryMapper;
 import org.etd.compliance.engine.mapper.ComplianceUnknownSdkStatMapper;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.springframework.stereotype.Service;
 
-/** 合规扫描核心编排服务：串联指纹识别、在线探测、规则评估、交付物合成与未知 SDK 统计。 */
+/** 合规扫描核心编排服务：串联指纹识别、在线探测、规则评估、交付物合成、历史落库与未知 SDK 统计。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -37,6 +40,8 @@ public class ComplianceScanService {
     private final ComplianceRuleEngine ruleEngine;
     private final ArtifactGenerator artifactGenerator;
     private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
+    private final ComplianceScanHistoryMapper scanHistoryMapper;
+    private final ObjectMapper objectMapper;
 
     /** 执行一次完整合规体检扫描。 */
     public ScanReportVO scan(ScanRequestDTO request, String locale) {
@@ -52,7 +57,49 @@ public class ComplianceScanService {
         ArtifactsBundleVO artifacts = artifactGenerator.generate(
                 request, matchResult.getDetectedSdks(), snapshot);
 
-        return buildReport(request, locale, snapshot, matchResult, probeResult, evalResult, artifacts);
+        ScanReportVO report = buildReport(request, locale, snapshot, matchResult, probeResult, evalResult, artifacts);
+        recordScanHistorySafely(request, report);
+        return report;
+    }
+
+    /** 查询最近扫描历史记录（支持按包名过滤）。 */
+    public List<ComplianceScanHistoryEntity> listScanHistory(String appIdentifier, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        LambdaQueryWrapper<ComplianceScanHistoryEntity> query =
+                new LambdaQueryWrapper<ComplianceScanHistoryEntity>();
+        if (appIdentifier != null && !appIdentifier.isBlank()) {
+            query.eq(ComplianceScanHistoryEntity::getAppIdentifier, appIdentifier.trim());
+        }
+        query.orderByDesc(ComplianceScanHistoryEntity::getScannedAt);
+        query.last("limit " + safeLimit);
+        return scanHistoryMapper.selectList(query);
+    }
+
+    private void recordScanHistorySafely(ScanRequestDTO request, ScanReportVO report) {
+        try {
+            ComplianceScanHistoryEntity history = new ComplianceScanHistoryEntity();
+            history.setPlatform(report.getPlatform());
+            history.setAppIdentifier(report.getAppIdentifier());
+            history.setAppVersion(report.getAppVersion());
+            history.setReleaseVersion(report.getReleaseVersion());
+            history.setBlockerCount(report.getBlockerCount());
+            history.setWarningCount(report.getWarningCount());
+            history.setInfoCount(report.getInfoCount());
+            history.setPassedRuleCount(report.getPassedRuleCount());
+            history.setDetectedSdkCount(report.getDetectedSdks() == null ? 0 : report.getDetectedSdks().size());
+            int score = Math.max(0, 100 - report.getBlockerCount() * 15 - report.getWarningCount() * 5);
+            history.setComplianceScore(score);
+            List<String> failedCodes = new ArrayList<String>();
+            for (ComplianceFindingVO finding : report.getFindings()) {
+                failedCodes.add(finding.getRuleCode());
+            }
+            history.setFailedRuleCodesJson(objectMapper.writeValueAsString(failedCodes));
+            history.setTargetMarketsJson(objectMapper.writeValueAsString(request.getTargetMarkets()));
+            history.setScannedAt(report.getScannedAt());
+            scanHistoryMapper.insert(history);
+        } catch (Exception ex) {
+            log.debug("Skip scan history persistence for {}: {}", report.getAppIdentifier(), ex.getMessage());
+        }
     }
 
     private AppAdsTxtProbeVO executeProbeIfNeeded(ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
@@ -69,6 +116,10 @@ public class ComplianceScanService {
                 : new AppAdsTxtProbeVO();
         if (hasPrivacyUrl) {
             domainProber.probePrivacyPolicyUrl(request.getPrivacyPolicyUrl(), probeResult);
+        }
+        if (hasDomain && Boolean.TRUE.equals(request.getCheckDeepLinks())) {
+            domainProber.probeDeepLinkWellKnown(
+                    request.getDeveloperDomain(), request.getPlatform(), request.getAppIdentifier(), probeResult);
         }
         return probeResult;
     }

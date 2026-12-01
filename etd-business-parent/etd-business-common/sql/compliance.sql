@@ -299,4 +299,54 @@ create unique index if not exists uk_compliance_unknown_sdk
     on compliance_unknown_sdk_stat (platform, raw_identifier)
     where del_flag = 0;
 
+/*==============================================================*/
+/* table: compliance_scan_history                               */
+/*==============================================================*/
+create table if not exists compliance_scan_history
+(
+    id                     bigint                      not null,
+    create_time            timestamp(6) with time zone not null default current_timestamp,
+    create_by              bigint,
+    update_time            timestamp(6) with time zone not null default current_timestamp,
+    update_by              bigint,
+    data_status            smallint                    not null default 1,
+    del_flag               smallint                    not null default 0,
+    version                integer                     not null default 0,
+
+    platform               varchar(16)                 not null,
+    app_identifier         varchar(255)                not null,
+    app_version            varchar(64),
+    release_version        varchar(32)                 not null,
+    blocker_count          integer                     not null default 0,
+    warning_count          integer                     not null default 0,
+    info_count             integer                     not null default 0,
+    passed_rule_count      integer                     not null default 0,
+    detected_sdk_count     integer                     not null default 0,
+    compliance_score       integer                     not null default 100,
+    failed_rule_codes_json text,
+    target_markets_json    text,
+    scanned_at             timestamp(6) with time zone not null default current_timestamp,
+    primary key (id)
+);
+
+comment on table compliance_scan_history is '合规预检扫描历史与复查趋势记录表';
+comment on column compliance_scan_history.id is '主键ID';
+comment on column compliance_scan_history.platform is '目标平台：ios/android';
+comment on column compliance_scan_history.app_identifier is '应用包名或Bundle ID';
+comment on column compliance_scan_history.app_version is '应用版本号';
+comment on column compliance_scan_history.release_version is '扫描使用的规则集版本号';
+comment on column compliance_scan_history.blocker_count is '必拒风险数量';
+comment on column compliance_scan_history.warning_count is '高危警告数量';
+comment on column compliance_scan_history.info_count is '提示数量';
+comment on column compliance_scan_history.passed_rule_count is '已通过检查项数量';
+comment on column compliance_scan_history.detected_sdk_count is '检出第三方SDK数量';
+comment on column compliance_scan_history.compliance_score is '综合合规健康分（0-100）';
+comment on column compliance_scan_history.failed_rule_codes_json is '本次命中规则编码数组JSON';
+comment on column compliance_scan_history.target_markets_json is '本次目标发行市场数组JSON';
+comment on column compliance_scan_history.scanned_at is '扫描执行时间';
+
+create index if not exists idx_compliance_scan_history_app_time
+    on compliance_scan_history (app_identifier, scanned_at desc)
+    where del_flag = 0;
+
 commit;
