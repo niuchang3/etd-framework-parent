@@ -22,6 +22,7 @@ public class AppAdsTxtProbeVO {
     private boolean privacyPolicyReachable;
     private int privacyPolicyHttpStatus;
     private String privacyPolicyError;
+    private List<String> privacyPolicyMissingSdkMentions = new ArrayList<String>();
 
     private String deepLinkWellKnownUrl;
     private boolean deepLinkReachable;

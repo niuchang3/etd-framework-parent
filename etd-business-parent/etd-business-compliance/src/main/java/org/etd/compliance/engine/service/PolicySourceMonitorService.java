@@ -100,32 +100,46 @@ public class PolicySourceMonitorService {
     }
 
     private FetchOutcome fetchPublicUrl(String rawUrl) {
-        HttpURLConnection conn = null;
-        try {
-            URI uri = URI.create(rawUrl);
-            String host = uri.getHost();
-            if (host == null || !isPublicHostSafe(host)) {
-                return new FetchOutcome(0, null, "Blocked non-public host");
-            }
-            conn = (HttpURLConnection) uri.toURL().openConnection();
-            conn.setRequestMethod("GET");
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(probeProperties.getConnectTimeoutMs());
-            conn.setReadTimeout(probeProperties.getReadTimeoutMs());
-            conn.setRequestProperty("User-Agent", "ETD-Compliance-PolicyMonitor/1.0");
-            int status = conn.getResponseCode();
-            if (status < 200 || status >= 300) {
-                return new FetchOutcome(status, null, "HTTP " + status);
-            }
-            String body = readBoundedBody(conn.getInputStream());
-            return new FetchOutcome(status, body, null);
-        } catch (Exception ex) {
-            return new FetchOutcome(0, null, ex.getMessage());
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
+        String currentUrl = rawUrl;
+        for (int redirectCount = 0; redirectCount < 4; redirectCount++) {
+            HttpURLConnection conn = null;
+            try {
+                URI uri = URI.create(currentUrl);
+                String scheme = uri.getScheme();
+                String host = uri.getHost();
+                if ((!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))
+                        || host == null || !isPublicHostSafe(host)) {
+                    return new FetchOutcome(0, null, "Blocked non-public or invalid redirect host");
+                }
+                conn = (HttpURLConnection) uri.toURL().openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(probeProperties.getConnectTimeoutMs());
+                conn.setReadTimeout(probeProperties.getReadTimeoutMs());
+                conn.setRequestProperty("User-Agent", "ETD-Compliance-PolicyMonitor/1.0");
+                int status = conn.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.isBlank()) {
+                        return new FetchOutcome(status, null, "Redirect without Location");
+                    }
+                    currentUrl = uri.resolve(location.trim()).toString();
+                    continue;
+                }
+                if (status < 200 || status >= 300) {
+                    return new FetchOutcome(status, null, "HTTP " + status);
+                }
+                String body = readBoundedBody(conn.getInputStream());
+                return new FetchOutcome(status, body, null);
+            } catch (Exception ex) {
+                return new FetchOutcome(0, null, ex.getMessage());
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
             }
         }
+        return new FetchOutcome(0, null, "Too many redirects");
     }
 
     private boolean isPublicHostSafe(String host) {

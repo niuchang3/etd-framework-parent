@@ -16,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.etd.compliance.engine.config.ComplianceProbeProperties;
 import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
+import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
 import org.springframework.stereotype.Component;
 
 /** 官网 app-ads.txt 与 robots.txt 在线探测器，内置 DNS 级内网 IP 拦截防止 SSRF。 */
@@ -46,7 +47,7 @@ public class DomainComplianceProber {
             return result;
         }
 
-        HttpFetchResult appAdsFetch = fetchText(appAdsUrl);
+        HttpFetchResult appAdsFetch = fetchText(appAdsUrl, true);
         result.setAppAdsTxtHttpStatus(appAdsFetch.statusCode);
         result.setAppAdsTxtReachable(appAdsFetch.statusCode == 200);
         if (appAdsFetch.error != null) {
@@ -57,15 +58,16 @@ public class DomainComplianceProber {
         result.setFoundAdDomains(new ArrayList<String>(foundDomains));
         result.setMissingAdDomains(computeMissingDomains(expectedAdDomains, foundDomains));
 
-        HttpFetchResult robotsFetch = fetchText("https://" + domain + "/robots.txt");
+        HttpFetchResult robotsFetch = fetchText("https://" + domain + "/robots.txt", true);
         if (robotsFetch.statusCode == 200 && robotsFetch.body != null) {
             result.setRobotsTxtBlockingAppAds(isRobotsBlockingAppAds(robotsFetch.body));
         }
         return result;
     }
 
-    /** 探测隐私政策页面 URL 是否采用 HTTPS 且公网可达（带 DNS SSRF 防护）。 */
-    public void probePrivacyPolicyUrl(String rawUrl, AppAdsTxtProbeVO target) {
+    /** 探测隐私政策页面 URL 是否采用 HTTPS 且公网可达，并核对正文是否披露了包内高敏第三方 SDK。 */
+    public void probePrivacyPolicyUrl(
+            String rawUrl, List<DetectedSdkVO> detectedSdks, AppAdsTxtProbeVO target) {
         if (rawUrl == null || rawUrl.isBlank() || target == null) {
             return;
         }
@@ -86,15 +88,85 @@ public class DomainComplianceProber {
             target.setPrivacyPolicyError("Blocked non-public or unresolvable host (SSRF protection)");
             return;
         }
-        HttpFetchResult fetch = fetchText(trimmed);
+        HttpFetchResult fetch = fetchText(trimmed, true);
         target.setPrivacyPolicyHttpStatus(fetch.statusCode);
-        boolean reachable = fetch.statusCode >= 200 && fetch.statusCode < 400;
+        boolean reachable = fetch.statusCode == 200;
         target.setPrivacyPolicyReachable(reachable);
         if (fetch.error != null) {
             target.setPrivacyPolicyError(fetch.error);
         } else if (!reachable) {
             target.setPrivacyPolicyError("HTTP " + fetch.statusCode);
+        } else if (fetch.body != null && detectedSdks != null && !detectedSdks.isEmpty()) {
+            target.setPrivacyPolicyMissingSdkMentions(findUndisclosedSdksInPolicy(fetch.body, detectedSdks));
         }
+    }
+
+    private List<String> findUndisclosedSdksInPolicy(String htmlBody, List<DetectedSdkVO> detectedSdks) {
+        String plainLower = htmlBody.replaceAll("(?is)<[^>]+>", " ").toLowerCase(Locale.ROOT);
+        List<String> missing = new ArrayList<String>();
+        for (DetectedSdkVO sdk : detectedSdks) {
+            String cat = sdk.getSdkCategory();
+            if ("CMP".equalsIgnoreCase(cat) || "OFFICIAL_IAP".equalsIgnoreCase(cat)) {
+                continue;
+            }
+            List<String> keywords = resolveSdkPolicyKeywords(sdk);
+            boolean mentioned = false;
+            for (String kw : keywords) {
+                if (plainLower.contains(kw)) {
+                    mentioned = true;
+                    break;
+                }
+            }
+            if (!mentioned) {
+                missing.add(sdk.getSdkName());
+            }
+        }
+        return missing;
+    }
+
+    private List<String> resolveSdkPolicyKeywords(DetectedSdkVO sdk) {
+        String code = sdk.getSdkCode().toLowerCase(Locale.ROOT);
+        if (code.contains("admob")) {
+            return List.of("admob", "google ads", "google mobile ads");
+        }
+        if (code.contains("firebase")) {
+            return List.of("firebase");
+        }
+        if (code.contains("gemini")) {
+            return List.of("gemini", "vertex ai", "google ai");
+        }
+        if (code.contains("google_signin")) {
+            return List.of("google sign-in", "google account", "google oauth");
+        }
+        if (code.contains("facebook") || code.contains("meta")) {
+            return List.of("meta", "facebook");
+        }
+        if (code.contains("pangle")) {
+            return List.of("pangle", "tiktok", "bytedance");
+        }
+        if (code.contains("applovin")) {
+            return List.of("applovin");
+        }
+        if (code.contains("unity")) {
+            return List.of("unity");
+        }
+        if (code.contains("stripe")) {
+            return List.of("stripe");
+        }
+        if (code.contains("appsflyer")) {
+            return List.of("appsflyer");
+        }
+        if (code.contains("adjust")) {
+            return List.of("adjust");
+        }
+        if (code.contains("openai")) {
+            return List.of("openai", "chatgpt");
+        }
+        if (code.contains("anthropic")) {
+            return List.of("anthropic", "claude");
+        }
+        String firstWord = sdk.getSdkName().split("[\\s(/]")[0].toLowerCase(Locale.ROOT);
+        return firstWord.length() >= 3 ? List.of(firstWord) : List.of(code);
     }
 
     /** 探测 iOS Universal Links (apple-app-site-association) 或 Android App Links (assetlinks.json)。 */
@@ -113,7 +185,7 @@ public class DomainComplianceProber {
             target.setDeepLinkError("Blocked non-public host (SSRF protection)");
             return;
         }
-        HttpFetchResult fetch = fetchText(wellKnownUrl);
+        HttpFetchResult fetch = fetchText(wellKnownUrl, false);
         boolean ok = fetch.statusCode == 200 && fetch.body != null && !fetch.body.isBlank();
         target.setDeepLinkReachable(ok);
         if (!ok) {
@@ -174,30 +246,55 @@ public class DomainComplianceProber {
         }
     }
 
-    private HttpFetchResult fetchText(String urlString) {
-        HttpURLConnection conn = null;
-        try {
-            URI uri = URI.create(urlString);
-            conn = (HttpURLConnection) uri.toURL().openConnection();
-            conn.setRequestMethod("GET");
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(properties.getConnectTimeoutMs());
-            conn.setReadTimeout(properties.getReadTimeoutMs());
-            conn.setRequestProperty("User-Agent", "ETD-Compliance-Prober/1.0");
-            int status = conn.getResponseCode();
-            if (status != 200) {
-                return new HttpFetchResult(status, null, null);
-            }
-            String body = readBoundedBody(conn.getInputStream());
-            return new HttpFetchResult(status, body, null);
-        } catch (Exception ex) {
-            log.debug("Domain probe failed for {}: {}", urlString, ex.getMessage());
-            return new HttpFetchResult(0, null, ex.getMessage());
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
+    private static final int MAX_REDIRECTS = 3;
+
+    private HttpFetchResult fetchText(String urlString, boolean followRedirects) {
+        String currentUrl = urlString;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                URI uri = URI.create(currentUrl);
+                String scheme = uri.getScheme();
+                if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+                    return new HttpFetchResult(0, null, "Unsupported redirect scheme");
+                }
+                if (hop > 0 && (uri.getHost() == null || !isPublicHostSafe(uri.getHost()))) {
+                    return new HttpFetchResult(0, null, "Blocked non-public redirect host (SSRF protection)");
+                }
+                conn = (HttpURLConnection) uri.toURL().openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(properties.getConnectTimeoutMs());
+                conn.setReadTimeout(properties.getReadTimeoutMs());
+                conn.setRequestProperty("User-Agent", "ETD-Compliance-Prober/1.0");
+                int status = conn.getResponseCode();
+                if (followRedirects && isRedirectStatus(status)) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.isBlank()) {
+                        return new HttpFetchResult(status, null, "Redirect missing Location header");
+                    }
+                    currentUrl = uri.resolve(location.trim()).toString();
+                    continue;
+                }
+                if (status != 200) {
+                    return new HttpFetchResult(status, null, null);
+                }
+                String body = readBoundedBody(conn.getInputStream());
+                return new HttpFetchResult(status, body, null);
+            } catch (Exception ex) {
+                log.debug("Domain probe failed for {}: {}", currentUrl, ex.getMessage());
+                return new HttpFetchResult(0, null, ex.getMessage());
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
             }
         }
+        return new HttpFetchResult(0, null, "Too many redirects");
+    }
+
+    private boolean isRedirectStatus(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
     private String readBoundedBody(InputStream inputStream) throws Exception {

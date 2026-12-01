@@ -77,12 +77,22 @@ public class ArtifactGenerator {
     private void appendTrackingDomains(StringBuilder xml, List<SdkCatalogModel> sdks) {
         Set<String> domains = new LinkedHashSet<String>();
         for (SdkCatalogModel sdk : sdks) {
-            String domain = sdk.getAppAdsTxtDomain();
-            if (domain != null && !domain.isBlank()) {
-                domains.add(domain.trim().toLowerCase(Locale.ROOT));
+            JsonNode manifest = sdk.getApplePrivacyManifest();
+            if (manifest == null || manifest.isMissingNode()) {
+                continue;
+            }
+            JsonNode trackingDomains = manifest.path("trackingDomains");
+            if (trackingDomains.isArray()) {
+                for (JsonNode item : trackingDomains) {
+                    String domain = item.asText();
+                    if (!domain.isBlank()) {
+                        domains.add(domain.trim().toLowerCase(Locale.ROOT));
+                    }
+                }
             }
         }
         if (domains.isEmpty()) {
+            xml.append("  <!-- Only add dedicated tracking-only domains; NEVER add main domains like google.com or facebook.com -->\n");
             xml.append("  <key>NSPrivacyTrackingDomains</key>\n  <array/>\n");
             return;
         }
@@ -185,7 +195,10 @@ public class ArtifactGenerator {
         csv.append("Question ID,Response ID,Answer requirement,Question label,Response value\n");
         csv.append("PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,REQUIRED,Does your app collect or share any of the required user data types?,")
                 .append(collected.isEmpty() ? "FALSE" : "TRUE").append("\n");
-        csv.append("PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT,,REQUIRED,Is all of the user data collected by your app encrypted in transit?,TRUE\n");
+        boolean encryptedInTransit = !Boolean.TRUE.equals(request.getUsesCleartextTraffic())
+                && !Boolean.TRUE.equals(request.getAtsAllowsArbitraryLoads());
+        csv.append("PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT,,REQUIRED,Is all of the user data collected by your app encrypted in transit?,")
+                .append(encryptedInTransit ? "TRUE" : "FALSE").append("\n");
         boolean hasAccountDeletion = Boolean.TRUE.equals(request.getHasAccountDeletionFlow());
         csv.append("PSL_DATA_COLLECTION_USER_REQUEST_DELETE,,OPTIONAL,Do you provide a way for users to request that their data is deleted?,")
                 .append(hasAccountDeletion ? "TRUE" : "FALSE").append("\n");

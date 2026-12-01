@@ -51,16 +51,18 @@ public class SdkFingerprintMatcher {
                 continue;
             }
             ParsedDependency parsed = parseDependency(rawItem.trim());
-            SdkCatalogModel matchedSdk = findSdk(parsed.name, snapshot.getSdks());
-            if (matchedSdk == null) {
+            List<SdkCatalogModel> matchedSdks = findMatchingSdks(platform, parsed.name, snapshot.getSdks());
+            if (matchedSdks.isEmpty()) {
                 if (!shouldIgnoreUnknown(parsed.name)) {
                     unknownList.add(parsed.name);
                 }
                 continue;
             }
-            if (!matchedMap.containsKey(matchedSdk.getSdkCode())) {
-                DetectedSdkVO vo = buildDetectedSdk(matchedSdk, platform, parsed);
-                matchedMap.put(matchedSdk.getSdkCode(), vo);
+            for (SdkCatalogModel matchedSdk : matchedSdks) {
+                if (!matchedMap.containsKey(matchedSdk.getSdkCode())) {
+                    DetectedSdkVO vo = buildDetectedSdk(matchedSdk, platform, parsed);
+                    matchedMap.put(matchedSdk.getSdkCode(), vo);
+                }
             }
         }
         return new MatchResult(new ArrayList<DetectedSdkVO>(matchedMap.values()), unknownList);
@@ -101,17 +103,19 @@ public class SdkFingerprintMatcher {
         return new ParsedDependency(rawItem, null);
     }
 
-    private SdkCatalogModel findSdk(String dependencyName, List<SdkCatalogModel> sdks) {
+    private List<SdkCatalogModel> findMatchingSdks(
+            String platform, String dependencyName, List<SdkCatalogModel> sdks) {
         String lowerName = dependencyName.toLowerCase(Locale.ROOT);
+        List<SdkCatalogModel> matched = new ArrayList<SdkCatalogModel>();
         for (SdkCatalogModel sdk : sdks) {
-            if (matchesSdk(lowerName, sdk)) {
-                return sdk;
+            if (matchesSdk(platform, lowerName, sdk)) {
+                matched.add(sdk);
             }
         }
-        return null;
+        return matched;
     }
 
-    private boolean matchesSdk(String lowerName, SdkCatalogModel sdk) {
+    private boolean matchesSdk(String platform, String lowerName, SdkCatalogModel sdk) {
         if (lowerName.equals(sdk.getSdkCode().toLowerCase(Locale.ROOT))) {
             return true;
         }
@@ -119,12 +123,31 @@ public class SdkFingerprintMatcher {
         if (fingerprints == null || fingerprints.isEmpty()) {
             return false;
         }
-        for (List<String> patterns : fingerprints.values()) {
-            if (matchesPatternList(lowerName, patterns)) {
+        for (Map.Entry<String, List<String>> entry : fingerprints.entrySet()) {
+            if (!isFingerprintKeyAllowedForPlatform(platform, entry.getKey())) {
+                continue;
+            }
+            if (matchesPatternList(lowerName, entry.getValue())) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isFingerprintKeyAllowedForPlatform(String platform, String key) {
+        if (platform == null || platform.isBlank() || key == null) {
+            return true;
+        }
+        if ("flutterPubPackages".equals(key) || "npmPackages".equals(key)) {
+            return true;
+        }
+        if ("ios".equalsIgnoreCase(platform)) {
+            return key.startsWith("ios");
+        }
+        if ("android".equalsIgnoreCase(platform)) {
+            return key.startsWith("android");
+        }
+        return true;
     }
 
     private boolean matchesPatternList(String lowerName, List<String> patterns) {
@@ -185,18 +208,28 @@ public class SdkFingerprintMatcher {
     }
 
     private int[] parseVersionParts(String version) {
-        String cleaned = version.replaceAll("[^0-9.]", "");
+        String core = version.split("[-+]")[0];
+        String cleaned = core.replaceAll("[^0-9.]", "");
         if (cleaned.isEmpty()) {
             return new int[] { 0 };
         }
         String[] tokens = cleaned.split("\\.");
         int[] parts = new int[tokens.length];
         for (int i = 0; i < tokens.length; i++) {
-            if (!tokens[i].isEmpty()) {
-                parts[i] = Integer.parseInt(tokens[i]);
-            }
+            parts[i] = parseIntSafe(tokens[i]);
         }
         return parts;
+    }
+
+    private int parseIntSafe(String token) {
+        if (token == null || token.isEmpty()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(token);
+        } catch (NumberFormatException ex) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     private static final class ParsedDependency {

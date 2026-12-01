@@ -211,7 +211,7 @@ public class ScanRequestDTO {
     /** Android Manifest 中声明了 foregroundServiceType 的 Service 列表。 */
     private List<String> foregroundServiceTypes = new ArrayList<String>();
 
-    /** Android Manifest 中是否包含未声明 foregroundServiceType 的 Service。 */
+    /** Android Manifest 中是否存在未声明 foregroundServiceType 的 Service。 */
     private Boolean hasServiceMissingFgsType = Boolean.FALSE;
 
     /** Android 是否残留已废弃的 SafetyNet Attestation API。 */
@@ -225,4 +225,16 @@ public class ScanRequestDTO {
 
     /** iOS 最低部署目标版本（来自 Info.plist 的 MinimumOSVersion，如 13.0）。 */
     private String iosMinimumOsVersion;
+
+    /** Apple 5.1.2(i)：集成第三方 AI 模型时是否已向用户明确披露并取得同意。 */
+    private Boolean hasAiDataSharingDisclosure = Boolean.FALSE;
+
+    /** Apple 5.1.1(v)：是否存在非核心账号功能强制登录且无游客模式的情况。 */
+    private Boolean requiresLoginWithoutGuestMode = Boolean.FALSE;
+
+    /** iOS AppIcon PNG 是否包含 Alpha 透明通道（触发 ITMS-90717 自动打回）。 */
+    private Boolean iosIconHasAlphaChannel = Boolean.FALSE;
+
+    /** Google Play：涉及敏感权限时是否已在申请前提供显式披露（Prominent Disclosure）弹窗。 */
+    private Boolean hasProminentDisclosure = Boolean.FALSE;
 }

@@ -18,10 +18,12 @@ public class ScanReportVO {
     private int warningCount;
     private int infoCount;
     private int passedRuleCount;
+    private int skippedRuleCount;
     private List<DetectedSdkVO> detectedSdks;
     private List<String> unknownDependencies;
     private List<ComplianceFindingVO> findings;
     private List<ComplianceFindingVO> passedChecks;
+    private List<ComplianceFindingVO> skippedChecks;
     private AppAdsTxtProbeVO domainProbe;
     private ArtifactsBundleVO artifacts;
 }

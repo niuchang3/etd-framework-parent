@@ -115,7 +115,7 @@ public class ComplianceScanService {
                 ? domainProber.probeAppAdsTxt(request.getDeveloperDomain(), collectAdDomains(detectedSdks))
                 : new AppAdsTxtProbeVO();
         if (hasPrivacyUrl) {
-            domainProber.probePrivacyPolicyUrl(request.getPrivacyPolicyUrl(), probeResult);
+            domainProber.probePrivacyPolicyUrl(request.getPrivacyPolicyUrl(), detectedSdks, probeResult);
         }
         if (hasDomain && Boolean.TRUE.equals(request.getCheckDeepLinks())) {
             domainProber.probeDeepLinkWellKnown(
@@ -198,10 +198,12 @@ public class ComplianceScanService {
         report.setWarningCount(warnings);
         report.setInfoCount(infos);
         report.setPassedRuleCount(evalResult.getPassedChecks().size());
+        report.setSkippedRuleCount(evalResult.getSkippedChecks().size());
         report.setDetectedSdks(matchResult.getDetectedSdks());
         report.setUnknownDependencies(matchResult.getUnknownDependencies());
         report.setFindings(evalResult.getFindings());
         report.setPassedChecks(evalResult.getPassedChecks());
+        report.setSkippedChecks(evalResult.getSkippedChecks());
         report.setDomainProbe(probeResult);
         report.setArtifacts(artifacts);
         return report;

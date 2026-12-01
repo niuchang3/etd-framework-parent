@@ -34,9 +34,15 @@ public class ComplianceRuleEngine {
             String locale) {
         List<ComplianceFindingVO> findings = new ArrayList<ComplianceFindingVO>();
         List<ComplianceFindingVO> passedChecks = new ArrayList<ComplianceFindingVO>();
+        List<ComplianceFindingVO> skippedChecks = new ArrayList<ComplianceFindingVO>();
 
         for (RuleDefinitionModel rule : snapshot.getRules()) {
             if (!isApplicable(rule, request)) {
+                continue;
+            }
+            if (shouldSkipRule(rule, request, probeResult)) {
+                skippedChecks.add(renderItem(rule, Collections.emptyMap(),
+                        ComplianceEngineConstant.CHECK_STATUS_SKIPPED, snapshot, locale));
                 continue;
             }
             Map<String, String> params = evaluateRule(rule, request, detectedSdks, probeResult, snapshot);
@@ -48,7 +54,41 @@ public class ComplianceRuleEngine {
             findings.add(renderItem(rule, params,
                     ComplianceEngineConstant.CHECK_STATUS_FAILED, snapshot, locale));
         }
-        return new EvaluationResult(findings, passedChecks);
+        return new EvaluationResult(findings, passedChecks, skippedChecks);
+    }
+
+    /** 区分“真正通过(PASSED)”与“缺少输入或跳过探测(SKIPPED)”，避免虚假高分。 */
+    private boolean shouldSkipRule(
+            RuleDefinitionModel rule, ScanRequestDTO request, AppAdsTxtProbeVO probeResult) {
+        String type = rule.getEvaluatorType();
+        if (ComplianceEngineConstant.EVAL_PRIVACY_POLICY_PROBE.equals(type)) {
+            return request.getPrivacyPolicyUrl() == null || request.getPrivacyPolicyUrl().isBlank()
+                    || Boolean.TRUE.equals(request.getSkipDomainProbe());
+        }
+        if (ComplianceEngineConstant.EVAL_DEEP_LINK_PROBE.equals(type)) {
+            return !Boolean.TRUE.equals(request.getCheckDeepLinks())
+                    || request.getDeveloperDomain() == null || request.getDeveloperDomain().isBlank()
+                    || Boolean.TRUE.equals(request.getSkipDomainProbe());
+        }
+        if (ComplianceEngineConstant.EVAL_METADATA_TERMS_CHECK.equals(type)) {
+            return request.getStoreDescriptionText() == null || request.getStoreDescriptionText().isBlank();
+        }
+        if (ComplianceEngineConstant.EVAL_MIN_IOS_SDK.equals(type)) {
+            return request.getIosBuildSdkVersion() == null || request.getIosBuildSdkVersion().isBlank();
+        }
+        if (ComplianceEngineConstant.EVAL_MIN_IOS_OS_VERSION.equals(type)) {
+            return request.getIosMinimumOsVersion() == null || request.getIosMinimumOsVersion().isBlank();
+        }
+        if (ComplianceEngineConstant.EVAL_MIN_TARGET_SDK.equals(type)) {
+            return request.getTargetSdkVersion() == null;
+        }
+        if (ComplianceEngineConstant.EVAL_APP_ADS_TXT_CROSS_CHECK.equals(type)) {
+            return Boolean.TRUE.equals(request.getSkipDomainProbe()) && probeResult == null;
+        }
+        if (ComplianceEngineConstant.EVAL_PRIVACY_POLICY_SDK_CONSISTENCY.equals(type)) {
+            return probeResult == null || !probeResult.isPrivacyPolicyReachable();
+        }
+        return false;
     }
 
     private boolean isApplicable(RuleDefinitionModel rule, ScanRequestDTO request) {
@@ -70,12 +110,9 @@ public class ComplianceRuleEngine {
             }
         }
         if (userMarkets == null || userMarkets.isEmpty()) {
-            return true;
+            return false;
         }
         for (String um : userMarkets) {
-            if (ComplianceEngineConstant.MARKET_GLOBAL.equalsIgnoreCase(um)) {
-                return true;
-            }
             for (String rm : ruleMarkets) {
                 if (rm.equalsIgnoreCase(um)) {
                     return true;
@@ -195,7 +232,51 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_MIN_IOS_OS_VERSION.equals(type)) {
             return evalMinIosOsVersion(cond, request);
         }
+        if (ComplianceEngineConstant.EVAL_PRIVACY_POLICY_SDK_CONSISTENCY.equals(type)) {
+            return evalPrivacyPolicySdkConsistency(probeResult);
+        }
+        if (ComplianceEngineConstant.EVAL_PROMINENT_DISCLOSURE.equals(type)) {
+            return evalProminentDisclosure(request);
+        }
         return null;
+    }
+
+    private Map<String, String> evalPrivacyPolicySdkConsistency(AppAdsTxtProbeVO probeResult) {
+        if (probeResult == null || !probeResult.isPrivacyPolicyReachable()) {
+            return null;
+        }
+        List<String> missing = probeResult.getPrivacyPolicyMissingSdkMentions();
+        if (missing == null || missing.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("undisclosedSdks", String.join(", ", missing));
+        return params;
+    }
+
+    private Map<String, String> evalProminentDisclosure(ScanRequestDTO request) {
+        if (Boolean.TRUE.equals(request.getHasProminentDisclosure())) {
+            return null;
+        }
+        List<String> sensitive = List.of(
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_BACKGROUND_LOCATION",
+                "android.permission.READ_CONTACTS",
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO");
+        List<String> matched = new ArrayList<String>();
+        for (String perm : sensitive) {
+            if (hasPermission(request, perm)) {
+                matched.add(perm.replace("android.permission.", ""));
+            }
+        }
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("sensitivePermissions", String.join(", ", matched));
+        return params;
     }
 
     private Map<String, String> evalMinIosOsVersion(JsonNode cond, ScanRequestDTO request) {
@@ -255,14 +336,15 @@ public class ComplianceRuleEngine {
         }
         boolean hasFgsType = request.getForegroundServiceTypes() != null
                 && !request.getForegroundServiceTypes().isEmpty();
-        if (hasGranularPerm && hasFgsType) {
+        boolean missingFgsType = !hasFgsType || Boolean.TRUE.equals(request.getHasServiceMissingFgsType());
+        if (hasGranularPerm && !missingFgsType) {
             return null;
         }
         List<String> reasons = new ArrayList<String>();
         if (!hasGranularPerm) {
             reasons.add("missing granular android.permission.FOREGROUND_SERVICE_*");
         }
-        if (!hasFgsType) {
+        if (missingFgsType) {
             reasons.add("missing android:foregroundServiceType on <service>");
         }
         Map<String, String> params = new HashMap<String, String>();
@@ -576,14 +658,26 @@ public class ComplianceRuleEngine {
     }
 
     private int[] parseMajorMinor(String version) {
-        String digits = version.replaceAll("[^0-9.]", "");
+        String core = version.split("[-+]")[0];
+        String digits = core.replaceAll("[^0-9.]", "");
         if (digits.isEmpty()) {
             return new int[] { 0, 0 };
         }
         String[] parts = digits.split("\\.");
-        int major = parts.length > 0 && !parts[0].isEmpty() ? Integer.parseInt(parts[0]) : 0;
-        int minor = parts.length > 1 && !parts[1].isEmpty() ? Integer.parseInt(parts[1]) : 0;
+        int major = parts.length > 0 ? parseIntSafe(parts[0]) : 0;
+        int minor = parts.length > 1 ? parseIntSafe(parts[1]) : 0;
         return new int[] { major, minor };
+    }
+
+    private int parseIntSafe(String token) {
+        if (token == null || token.isEmpty()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(token);
+        } catch (NumberFormatException ex) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     private Map<String, String> evalRequiredReasonApiCheck(
@@ -712,7 +806,9 @@ public class ComplianceRuleEngine {
             }
             return null;
         }
-        if (cond.has("requireCmpForSdks") || cond.has("requireConsentModeV2ForSdks")) {
+        if (cond.has("requireCmpForSdks")
+                || cond.has("requireCmpForCategories")
+                || cond.has("requireConsentModeV2ForSdks")) {
             return evalEeaConsentRequirements(cond, request, detectedSdks);
         }
         return null;
@@ -720,7 +816,8 @@ public class ComplianceRuleEngine {
 
     private Map<String, String> evalEeaConsentRequirements(
             JsonNode cond, ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
-        boolean needsCmp = hasAnySdkCode(detectedSdks, cond.path("requireCmpForSdks"));
+        boolean needsCmp = hasAnySdkCode(detectedSdks, cond.path("requireCmpForSdks"))
+                || hasAnySdkCategory(detectedSdks, cond.path("requireCmpForCategories"));
         boolean needsV2 = hasAnySdkCode(detectedSdks, cond.path("requireConsentModeV2ForSdks"));
         if (!needsCmp && !needsV2) {
             return null;
@@ -732,6 +829,18 @@ public class ComplianceRuleEngine {
             return new HashMap<String, String>();
         }
         return null;
+    }
+
+    private boolean hasAnySdkCategory(List<DetectedSdkVO> sdks, JsonNode categoryArray) {
+        if (categoryArray == null || !categoryArray.isArray()) {
+            return false;
+        }
+        for (JsonNode node : categoryArray) {
+            if (hasSdkCategory(sdks, node.asText())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Map<String, String> evalMissingEntitlement(
@@ -765,17 +874,35 @@ public class ComplianceRuleEngine {
         if (matchedNames.isEmpty()) {
             return null;
         }
+        if (cond.has("requireFlagFalse") && readBooleanFlag(request, cond.path("requireFlagFalse").asText())) {
+            return null;
+        }
         String requiredGoods = cond.path("businessGoodsType").asText();
         if (!requiredGoods.isEmpty() && !requiredGoods.equalsIgnoreCase(request.getBusinessGoodsType())) {
             return null;
         }
-        String unlessEntitlement = cond.path("unlessHasEntitlement").asText();
-        if (!unlessEntitlement.isEmpty() && hasEntitlement(request, unlessEntitlement)) {
+        if (hasExemptEntitlement(cond, request)) {
             return null;
         }
         Map<String, String> params = new HashMap<String, String>();
         params.put("detectedSdks", String.join(", ", matchedNames));
         return params;
+    }
+
+    private boolean hasExemptEntitlement(JsonNode cond, ScanRequestDTO request) {
+        String single = cond.path("unlessHasEntitlement").asText();
+        if (!single.isEmpty() && hasEntitlement(request, single)) {
+            return true;
+        }
+        JsonNode listNode = cond.path("unlessHasEntitlements");
+        if (listNode.isArray()) {
+            for (JsonNode item : listNode) {
+                if (hasEntitlement(request, item.asText())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private Map<String, String> evalBooleanConfigConflict(
@@ -1087,6 +1214,18 @@ public class ComplianceRuleEngine {
         if ("isNewPersonalPlayAccount".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getIsNewPersonalPlayAccount());
         }
+        if ("hasAiDataSharingDisclosure".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAiDataSharingDisclosure());
+        }
+        if ("requiresLoginWithoutGuestMode".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getRequiresLoginWithoutGuestMode());
+        }
+        if ("iosIconHasAlphaChannel".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getIosIconHasAlphaChannel());
+        }
+        if ("hasProminentDisclosure".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasProminentDisclosure());
+        }
         return false;
     }
 
@@ -1215,10 +1354,15 @@ public class ComplianceRuleEngine {
     public static final class EvaluationResult {
         private final List<ComplianceFindingVO> findings;
         private final List<ComplianceFindingVO> passedChecks;
+        private final List<ComplianceFindingVO> skippedChecks;
 
-        public EvaluationResult(List<ComplianceFindingVO> findings, List<ComplianceFindingVO> passedChecks) {
+        public EvaluationResult(
+                List<ComplianceFindingVO> findings,
+                List<ComplianceFindingVO> passedChecks,
+                List<ComplianceFindingVO> skippedChecks) {
             this.findings = findings;
             this.passedChecks = passedChecks;
+            this.skippedChecks = skippedChecks;
         }
     }
 }

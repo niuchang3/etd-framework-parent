@@ -29,6 +29,7 @@ public final class ComplianceEngineConstant {
     public static final String CATEGORY_CMP = "CMP";
     public static final String CATEGORY_SOCIAL_LOGIN = "SOCIAL_LOGIN";
     public static final String CATEGORY_THIRD_PARTY_PAYMENT = "THIRD_PARTY_PAYMENT";
+    public static final String CATEGORY_AI_PROVIDER = "AI_PROVIDER";
 
     public static final String EVAL_SDK_CONFLICT = "SDK_CONFLICT";
     public static final String EVAL_MISSING_ENTITLEMENT = "MISSING_ENTITLEMENT";
@@ -64,9 +65,12 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_ANDROID_SAFETYNET = "ANDROID_SAFETYNET";
     public static final String EVAL_ANDROID_EDGE_LARGE_SCREEN = "ANDROID_EDGE_LARGE_SCREEN";
     public static final String EVAL_MIN_IOS_OS_VERSION = "MIN_IOS_OS_VERSION";
+    public static final String EVAL_PRIVACY_POLICY_SDK_CONSISTENCY = "PRIVACY_POLICY_SDK_CONSISTENCY";
+    public static final String EVAL_PROMINENT_DISCLOSURE = "PROMINENT_DISCLOSURE";
 
     public static final String CHECK_STATUS_FAILED = "FAILED";
     public static final String CHECK_STATUS_PASSED = "PASSED";
+    public static final String CHECK_STATUS_SKIPPED = "SKIPPED";
 
     public static final String GOODS_DIGITAL = "DIGITAL_GOODS";
     public static final String GOODS_PHYSICAL = "PHYSICAL_GOODS";
