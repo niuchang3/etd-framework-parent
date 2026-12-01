@@ -237,4 +237,58 @@ public class ScanRequestDTO {
 
     /** Google Play：涉及敏感权限时是否已在申请前提供显式披露（Prominent Disclosure）弹窗。 */
     private Boolean hasProminentDisclosure = Boolean.FALSE;
+
+    /** iOS 二进制检出的疑似私有 API 符号列表（ITMS-90338）。 */
+    private List<String> detectedPrivateApiSymbols = new ArrayList<String>();
+
+    /** 包内检出的模板残留/重复应用特征列表（Apple 4.3 / Play Spam）。 */
+    private List<String> templateSpamIndicators = new ArrayList<String>();
+
+    /** Apple 4.7：应用内是否嵌入 HTML5 小程序/小游戏或动态执行代码。 */
+    private Boolean hasMiniAppsOrDynamicCode = Boolean.FALSE;
+
+    /** Apple 4.7：是否已完成内嵌小程序的年龄分级与原生 API 隔离。 */
+    private Boolean hasMiniAppComplianceReady = Boolean.FALSE;
+
+    /** Apple Age Assurance：是否含约会/AI 伴侣/位置共享等 18+ 年龄验证内容。 */
+    private Boolean hasAgeRestrictedContent = Boolean.FALSE;
+
+    /** Apple Age Assurance：是否已接入 DeclaredAgeRange / 区域年龄验证。 */
+    private Boolean hasAgeAssuranceReady = Boolean.FALSE;
+
+    /** Google Play ASI 安全扫描检出的高危漏洞列表（WebView SSL/Zip Slip/AES-ECB 等）。 */
+    private List<String> asiSecurityFindings = new ArrayList<String>();
+
+    /** 安装包文件字节大小（用于校验 AAB/APK 基础模块 > 200 MB 限制）。 */
+    private Long packageSizeBytes;
+
+    /** 欧盟 AI Act：面向欧盟的 AI 应用是否已履行 AI 交互告知与合成内容标识义务。 */
+    private Boolean hasEuAiActCompliance = Boolean.FALSE;
+
+    /** 英国 UK AADC：面向英国可能涉及未成年人使用时是否已开启默认高隐私保护。 */
+    private Boolean hasUkAadcCompliance = Boolean.FALSE;
+
+    /** 美国华盛顿州 MHMDA：健康/健身类应用是否已提供独立健康隐私政策与明示同意。 */
+    private Boolean hasWaMhmdaCompliance = Boolean.FALSE;
+
+    /** 巴西 LGPD 隐私合规独立确认状态。 */
+    private Boolean hasBrLgpdCompliance = Boolean.FALSE;
+
+    /** 日本 APPI 隐私合规独立确认状态。 */
+    private Boolean hasJpAppiCompliance = Boolean.FALSE;
+
+    /** 东南亚（新加坡/泰国）PDPA 隐私合规独立确认状态。 */
+    private Boolean hasSeaPdpaCompliance = Boolean.FALSE;
+
+    /** 韩国 PIPA 隐私合规独立确认状态。 */
+    private Boolean hasKrPipaCompliance = Boolean.FALSE;
+
+    /** 印度 DPDP Act 隐私合规独立确认状态。 */
+    private Boolean hasInDpdpCompliance = Boolean.FALSE;
+
+    /** 沙特 PDPL 隐私与跨境传输合规独立确认状态。 */
+    private Boolean hasSaPdplCompliance = Boolean.FALSE;
+
+    /** X Developer Policy：是否已确认不将 X API 数据用于 AI 训练且遵守展示与同步删帖规范。 */
+    private Boolean hasXDeveloperPolicyCompliance = Boolean.FALSE;
 }

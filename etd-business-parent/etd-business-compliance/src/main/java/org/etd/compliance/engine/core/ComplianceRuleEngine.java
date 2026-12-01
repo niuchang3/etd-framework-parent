@@ -88,6 +88,9 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_PRIVACY_POLICY_SDK_CONSISTENCY.equals(type)) {
             return probeResult == null || !probeResult.isPrivacyPolicyReachable();
         }
+        if (ComplianceEngineConstant.EVAL_AAB_BASE_SIZE_LIMIT.equals(type)) {
+            return request.getPackageSizeBytes() == null || request.getPackageSizeBytes() <= 0L;
+        }
         return false;
     }
 
@@ -238,7 +241,125 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_PROMINENT_DISCLOSURE.equals(type)) {
             return evalProminentDisclosure(request);
         }
+        if (ComplianceEngineConstant.EVAL_PRIVATE_API_CHECK.equals(type)) {
+            return evalPrivateApiCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_TEMPLATE_SPAM_CHECK.equals(type)) {
+            return evalTemplateSpamCheck(request);
+        }
+        if (ComplianceEngineConstant.EVAL_PUSH_NOTIFICATION_PERM.equals(type)) {
+            return evalPushNotificationPerm(request, detectedSdks);
+        }
+        if (ComplianceEngineConstant.EVAL_GOOGLE_ASI_VULNERABILITY.equals(type)) {
+            return evalGoogleAsiVulnerability(request);
+        }
+        if (ComplianceEngineConstant.EVAL_PLAY_ORG_ACCOUNT_REQUIRED.equals(type)) {
+            return evalPlayOrgAccountRequired(request);
+        }
+        if (ComplianceEngineConstant.EVAL_AAB_BASE_SIZE_LIMIT.equals(type)) {
+            return evalAabBaseSizeLimit(cond, request);
+        }
         return null;
+    }
+
+    private Map<String, String> evalPrivateApiCheck(ScanRequestDTO request) {
+        List<String> symbols = request.getDetectedPrivateApiSymbols();
+        if (symbols == null || symbols.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("privateSymbols", String.join(", ", symbols));
+        return params;
+    }
+
+    private Map<String, String> evalTemplateSpamCheck(ScanRequestDTO request) {
+        List<String> indicators = new ArrayList<String>();
+        if (request.getTemplateSpamIndicators() != null) {
+            indicators.addAll(request.getTemplateSpamIndicators());
+        }
+        String appId = request.getAppIdentifier();
+        if (appId != null) {
+            String lower = appId.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("com.example.") || lower.startsWith("com.company.")
+                    || lower.startsWith("com.mycompany.") || lower.startsWith("com.template.")) {
+                indicators.add("default template package prefix: " + appId);
+            }
+        }
+        if (indicators.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("spamIndicators", String.join(", ", indicators));
+        return params;
+    }
+
+    private Map<String, String> evalPushNotificationPerm(
+            ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+        if (request.getTargetSdkVersion() != null && request.getTargetSdkVersion() < 33) {
+            return null;
+        }
+        boolean hasPushSdk = hasSdkCode(detectedSdks, "firebase_messaging")
+                || hasSdkCode(detectedSdks, "onesignal_sdk")
+                || hasSdkCode(detectedSdks, "braze_sdk");
+        if (!hasPushSdk) {
+            return null;
+        }
+        if (hasPermission(request, "android.permission.POST_NOTIFICATIONS")) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("detail", "Push SDK detected without android.permission.POST_NOTIFICATIONS");
+        return params;
+    }
+
+    private Map<String, String> evalGoogleAsiVulnerability(ScanRequestDTO request) {
+        List<String> findings = request.getAsiSecurityFindings();
+        if (findings == null || findings.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("asiFindings", String.join(", ", findings));
+        return params;
+    }
+
+    private Map<String, String> evalPlayOrgAccountRequired(ScanRequestDTO request) {
+        if (!Boolean.TRUE.equals(request.getIsNewPersonalPlayAccount())) {
+            return null;
+        }
+        List<String> sensitiveVerticals = new ArrayList<String>();
+        if (request.getVerticalCategories() != null) {
+            for (String v : request.getVerticalCategories()) {
+                if ("FINANCE_CRYPTO".equalsIgnoreCase(v) || "HEALTH".equalsIgnoreCase(v)
+                        || "GOVERNMENT".equalsIgnoreCase(v)) {
+                    sensitiveVerticals.add(v.toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        if (hasPermission(request, "android.permission.BIND_VPN_SERVICE")) {
+            sensitiveVerticals.add("VPN");
+        }
+        if (sensitiveVerticals.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("verticals", String.join(", ", sensitiveVerticals));
+        return params;
+    }
+
+    private Map<String, String> evalAabBaseSizeLimit(JsonNode cond, ScanRequestDTO request) {
+        Long bytes = request.getPackageSizeBytes();
+        if (bytes == null || bytes <= 0L) {
+            return null;
+        }
+        long maxMb = cond.path("maxBaseSizeMb").asLong(200L);
+        long sizeMb = bytes / (1024L * 1024L);
+        if (sizeMb <= maxMb) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("currentSizeMb", String.valueOf(sizeMb));
+        params.put("maxSizeMb", String.valueOf(maxMb));
+        return params;
     }
 
     private Map<String, String> evalPrivacyPolicySdkConsistency(AppAdsTxtProbeVO probeResult) {
@@ -264,7 +385,10 @@ public class ComplianceRuleEngine {
                 "android.permission.ACCESS_BACKGROUND_LOCATION",
                 "android.permission.READ_CONTACTS",
                 "android.permission.CAMERA",
-                "android.permission.RECORD_AUDIO");
+                "android.permission.RECORD_AUDIO",
+                "android.permission.READ_MEDIA_IMAGES",
+                "android.permission.READ_MEDIA_VIDEO",
+                "android.permission.QUERY_ALL_PACKAGES");
         List<String> matched = new ArrayList<String>();
         for (String perm : sensitive) {
             if (hasPermission(request, perm)) {
@@ -1225,6 +1349,48 @@ public class ComplianceRuleEngine {
         }
         if ("hasProminentDisclosure".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasProminentDisclosure());
+        }
+        if ("hasMiniAppsOrDynamicCode".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasMiniAppsOrDynamicCode());
+        }
+        if ("hasMiniAppComplianceReady".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasMiniAppComplianceReady());
+        }
+        if ("hasAgeRestrictedContent".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAgeRestrictedContent());
+        }
+        if ("hasAgeAssuranceReady".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasAgeAssuranceReady());
+        }
+        if ("hasEuAiActCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasEuAiActCompliance());
+        }
+        if ("hasUkAadcCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasUkAadcCompliance());
+        }
+        if ("hasWaMhmdaCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasWaMhmdaCompliance());
+        }
+        if ("hasBrLgpdCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasBrLgpdCompliance());
+        }
+        if ("hasJpAppiCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasJpAppiCompliance());
+        }
+        if ("hasSeaPdpaCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasSeaPdpaCompliance());
+        }
+        if ("hasKrPipaCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasKrPipaCompliance());
+        }
+        if ("hasInDpdpCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasInDpdpCompliance());
+        }
+        if ("hasSaPdplCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasSaPdplCompliance());
+        }
+        if ("hasXDeveloperPolicyCompliance".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasXDeveloperPolicyCompliance());
         }
         return false;
     }

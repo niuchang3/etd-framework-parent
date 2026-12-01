@@ -67,6 +67,12 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_MIN_IOS_OS_VERSION = "MIN_IOS_OS_VERSION";
     public static final String EVAL_PRIVACY_POLICY_SDK_CONSISTENCY = "PRIVACY_POLICY_SDK_CONSISTENCY";
     public static final String EVAL_PROMINENT_DISCLOSURE = "PROMINENT_DISCLOSURE";
+    public static final String EVAL_PRIVATE_API_CHECK = "PRIVATE_API_CHECK";
+    public static final String EVAL_TEMPLATE_SPAM_CHECK = "TEMPLATE_SPAM_CHECK";
+    public static final String EVAL_PUSH_NOTIFICATION_PERM = "PUSH_NOTIFICATION_PERM";
+    public static final String EVAL_GOOGLE_ASI_VULNERABILITY = "GOOGLE_ASI_VULNERABILITY";
+    public static final String EVAL_PLAY_ORG_ACCOUNT_REQUIRED = "PLAY_ORG_ACCOUNT_REQUIRED";
+    public static final String EVAL_AAB_BASE_SIZE_LIMIT = "AAB_BASE_SIZE_LIMIT";
 
     public static final String CHECK_STATUS_FAILED = "FAILED";
     public static final String CHECK_STATUS_PASSED = "PASSED";
