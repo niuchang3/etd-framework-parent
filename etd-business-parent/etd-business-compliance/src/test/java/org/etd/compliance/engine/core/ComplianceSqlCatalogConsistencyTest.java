@@ -28,6 +28,7 @@ import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
 import org.etd.compliance.engine.controller.vo.ArtifactsBundleVO;
 import org.etd.compliance.engine.controller.vo.ComplianceFindingVO;
 import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
+import org.etd.compliance.engine.model.RuleCategoryModel;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
@@ -56,14 +57,24 @@ class ComplianceSqlCatalogConsistencyTest {
             RuleEngineSnapshot snapshot = buildSnapshotFromDatabase(conn);
 
             Assertions.assertTrue(snapshot.getSdks().size() >= 79, "SDK 目录应至少包含 79 个");
+            Assertions.assertTrue(snapshot.getCategories().size() >= 5, "场景分类治理表应至少包含 5 个分类");
             Assertions.assertTrue(snapshot.getRules().size() >= 103, "规则定义应至少包含 103 条");
+
+            Set<String> validCategoryCodes = new HashSet<String>();
+            for (RuleCategoryModel cat : snapshot.getCategories()) {
+                validCategoryCodes.add(cat.getCategoryCode());
+            }
 
             Set<String> supportedEvaluators = collectSupportedEvaluators();
             List<String> invalidEvaluators = new ArrayList<String>();
             List<String> invalidBooleanFields = new ArrayList<String>();
             List<String> missingI18nRules = new ArrayList<String>();
+            List<String> orphanCategoryRules = new ArrayList<String>();
 
             for (RuleDefinitionModel rule : snapshot.getRules()) {
+                if (!validCategoryCodes.contains(rule.getPillar())) {
+                    orphanCategoryRules.add(rule.getRuleCode() + ":" + rule.getPillar());
+                }
                 if (!supportedEvaluators.contains(rule.getEvaluatorType())) {
                     invalidEvaluators.add(rule.getRuleCode() + ":" + rule.getEvaluatorType());
                 }
@@ -71,6 +82,7 @@ class ComplianceSqlCatalogConsistencyTest {
                 checkBilingualI18n(rule, snapshot, missingI18nRules);
             }
 
+            Assertions.assertTrue(orphanCategoryRules.isEmpty(), "存在未在分类治理表注册的规则 pillar: " + orphanCategoryRules);
             Assertions.assertTrue(invalidEvaluators.isEmpty(), "存在未实现的评估器: " + invalidEvaluators);
             Assertions.assertTrue(invalidBooleanFields.isEmpty(), "存在未注册的布尔问卷字段: " + invalidBooleanFields);
             Assertions.assertTrue(missingI18nRules.isEmpty(), "存在缺失中英文文案的规则: " + missingI18nRules);
@@ -354,9 +366,31 @@ class ComplianceSqlCatalogConsistencyTest {
         for (SdkCatalogModel sdk : sdks) {
             sdkByCode.put(sdk.getSdkCode(), sdk);
         }
+        List<RuleCategoryModel> categories = loadCategories(conn);
         List<RuleDefinitionModel> rules = loadRules(conn);
         Map<Long, Map<String, RuleI18nModel>> i18nMap = loadI18n(conn);
-        return new RuleEngineSnapshot("sql-test", Instant.now(), sdks, sdkByCode, rules, i18nMap);
+        return new RuleEngineSnapshot("sql-test", Instant.now(), sdks, sdkByCode, categories, rules, i18nMap);
+    }
+
+    private List<RuleCategoryModel> loadCategories(Connection conn) throws Exception {
+        String sql = "select id, category_code, platform_scope, name_zh, name_en, description_zh, description_en, sort "
+                + "from compliance_rule_category where data_status = 1 and del_flag = 0 order by sort";
+        List<RuleCategoryModel> list = new ArrayList<RuleCategoryModel>();
+        try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                RuleCategoryModel m = new RuleCategoryModel();
+                m.setId(rs.getLong("id"));
+                m.setCategoryCode(rs.getString("category_code"));
+                m.setPlatformScope(rs.getString("platform_scope"));
+                m.setNameZh(rs.getString("name_zh"));
+                m.setNameEn(rs.getString("name_en"));
+                m.setDescriptionZh(rs.getString("description_zh"));
+                m.setDescriptionEn(rs.getString("description_en"));
+                m.setSort(rs.getInt("sort"));
+                list.add(m);
+            }
+        }
+        return list;
     }
 
     private List<SdkCatalogModel> loadSdks(Connection conn) throws Exception {

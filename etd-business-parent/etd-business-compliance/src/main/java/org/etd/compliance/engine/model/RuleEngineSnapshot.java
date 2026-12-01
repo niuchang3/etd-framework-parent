@@ -15,6 +15,7 @@ public class RuleEngineSnapshot {
     private final Instant loadedAt;
     private final List<SdkCatalogModel> sdks;
     private final Map<String, SdkCatalogModel> sdkByCode;
+    private final List<RuleCategoryModel> categories;
     private final List<RuleDefinitionModel> rules;
     private final Map<Long, Map<String, RuleI18nModel>> i18nByRuleId;
 
@@ -25,10 +26,22 @@ public class RuleEngineSnapshot {
             Map<String, SdkCatalogModel> sdkByCode,
             List<RuleDefinitionModel> rules,
             Map<Long, Map<String, RuleI18nModel>> i18nByRuleId) {
+        this(releaseVersion, loadedAt, sdks, sdkByCode, Collections.emptyList(), rules, i18nByRuleId);
+    }
+
+    public RuleEngineSnapshot(
+            String releaseVersion,
+            Instant loadedAt,
+            List<SdkCatalogModel> sdks,
+            Map<String, SdkCatalogModel> sdkByCode,
+            List<RuleCategoryModel> categories,
+            List<RuleDefinitionModel> rules,
+            Map<Long, Map<String, RuleI18nModel>> i18nByRuleId) {
         this.releaseVersion = releaseVersion;
         this.loadedAt = loadedAt;
         this.sdks = Collections.unmodifiableList(sdks);
         this.sdkByCode = Collections.unmodifiableMap(sdkByCode);
+        this.categories = Collections.unmodifiableList(categories);
         this.rules = Collections.unmodifiableList(rules);
         this.i18nByRuleId = Collections.unmodifiableMap(i18nByRuleId);
     }

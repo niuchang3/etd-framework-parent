@@ -11,6 +11,7 @@ import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.dto.ProbeDomainRequestDTO;
 import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
 import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
+import org.etd.compliance.engine.controller.vo.ComplianceCatalogVO;
 import org.etd.compliance.engine.controller.vo.EngineStatusVO;
 import org.etd.compliance.engine.controller.vo.PolicySourceCheckResultVO;
 import org.etd.compliance.engine.controller.vo.RuleCatalogVO;
@@ -25,6 +26,7 @@ import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
 import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.service.ComplianceCatalogService;
 import org.etd.compliance.engine.service.ComplianceScanService;
 import org.etd.compliance.engine.service.PolicySourceMonitorService;
 import org.etd.framework.common.core.model.ResultModel;
@@ -47,6 +49,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ComplianceEngineController {
 
     private final ComplianceScanService scanService;
+    private final ComplianceCatalogService catalogService;
     private final DomainComplianceProber domainProber;
     private final RuleEngineSnapshotManager snapshotManager;
     private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
@@ -91,6 +94,16 @@ public class ComplianceEngineController {
     public ResultModel<List<SdkCatalogModel>> listSdks() {
         RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
         return ResultModel.success(snapshot.getSdks());
+    }
+
+    /** 查询由数据库场景分类治理表驱动的检测能力全景目录（支持按平台筛选与多语言）。 */
+    @GetMapping("/catalog")
+    public ResultModel<ComplianceCatalogVO> getCatalog(
+            @RequestParam(defaultValue = "all") String platform,
+            @RequestHeader(value = "Accept-Language", required = false) String acceptLanguage) {
+        String locale = resolveLocale(acceptLanguage);
+        ComplianceCatalogVO catalog = catalogService.buildCatalog(platform, locale);
+        return ResultModel.success(catalog);
     }
 
     /** 查询已加载的 4 大支柱校验规则目录（按请求语言返回文案）。 */

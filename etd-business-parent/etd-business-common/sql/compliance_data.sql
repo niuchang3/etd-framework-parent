@@ -1132,6 +1132,43 @@ values
  '2026-12-01 00:00:00.000000+08:00', 790);
 
 /*==============================================================*/
+/* 2.5 合规检测场景分类治理元数据（由数据库驱动目录分组与多语言）   */
+/*==============================================================*/
+insert into compliance_rule_category (id, create_time, create_by, update_time, update_by, data_status, del_flag, version,
+                                      category_code, platform_scope, name_zh, name_en, description_zh, description_en, sort)
+values
+(2205000000000000001, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'STORE_READINESS', 'both',
+ '商店上架审核红线', 'Store Review Readiness',
+ '覆盖 Apple ITMS 自动校验、Google Play Target API、受限权限、SIWA、FGS 与内容审核等上架必检项',
+ 'Covers Apple ITMS automated checks, Google Play Target API, restricted permissions, SIWA, FGS, and content moderation.',
+ 10),
+(2205000000000000002, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'AD_SAFETY', 'both',
+ '广告变现与防限流', 'Ad Monetization & Safety',
+ '覆盖 EEA/UK/CH 认证 CMP、Consent Mode v2、app-ads.txt、ATT & SKAN、测试 ID 拦截与 Families 白名单',
+ 'Covers EEA/UK/CH certified CMP, Consent Mode v2, app-ads.txt, ATT & SKAdNetwork, test IDs, and Families whitelist.',
+ 20),
+(2205000000000000003, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'PAYMENT', 'both',
+ '支付与内购合规', 'Payment & Billing Compliance',
+ '覆盖 Apple 3.1.1/3.1.2、Google Play Payments、PCI-DSS v4.0.1 传输安全、EEA/UK 3DS2/SCA 与外部支付报备',
+ 'Covers Apple 3.1.1/3.1.2, Google Play Payments, PCI-DSS v4.0.1 transport security, EEA/UK 3DS2/SCA, and external billing.',
+ 30),
+(2205000000000000004, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'PRIVACY_LAW', 'both',
+ '全球隐私与区域法规', 'Global Privacy & Regional Laws',
+ '覆盖 GDPR/DSA、CCPA/GPP/MHMDA、EU AI Act、UK AADC、中国 ICP 备案及日韩/巴西/印度/沙特/东南亚隐私法',
+ 'Covers GDPR/DSA, CCPA/GPP/MHMDA, EU AI Act, UK AADC, China ICP filing, and APAC/LATAM/MENA privacy laws.',
+ 40),
+(2205000000000000005, current_timestamp, 1, current_timestamp, 1, 1, 0, 0,
+ 'SECURITY_BINARY', 'both',
+ '二进制安全与防泄密', 'Binary Security & Hygiene',
+ '覆盖 Android 16 KB (ELF + ZIP) 对齐、硬编码与沙箱密钥泄露、Google ASI 漏洞、iOS 私有 API 与 SDK 签名',
+ 'Covers Android 16 KB (ELF + ZIP) alignment, hardcoded/sandbox secret leaks, Google ASI, iOS private APIs, and SDK signatures.',
+ 50);
+
+/*==============================================================*/
 /* 3. 50 条全证据官方合规校验规则（均附实测 200 OK 官方出处 URL） */
 /*==============================================================*/
 insert into compliance_rule_definition (id, create_time, create_by, update_time, update_by, data_status, del_flag, version,

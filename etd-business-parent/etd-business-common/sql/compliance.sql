@@ -110,6 +110,51 @@ create index if not exists idx_compliance_sdk_category
     where del_flag = 0;
 
 /*==============================================================*/
+/* table: compliance_rule_category                              */
+/*==============================================================*/
+create table if not exists compliance_rule_category
+(
+    id             bigint                      not null,
+    create_time    timestamp(6) with time zone not null default current_timestamp,
+    create_by      bigint,
+    update_time    timestamp(6) with time zone not null default current_timestamp,
+    update_by      bigint,
+    data_status    smallint                    not null default 1,
+    del_flag       smallint                    not null default 0,
+    version        integer                     not null default 0,
+
+    category_code  varchar(32)                 not null,
+    platform_scope varchar(16)                 not null default 'both',
+    name_zh        varchar(64)                 not null,
+    name_en        varchar(64)                 not null,
+    description_zh varchar(255),
+    description_en varchar(255),
+    sort           integer                     not null default 100,
+    primary key (id)
+);
+
+comment on table compliance_rule_category is '合规检测场景分类治理表（驱动前后端目录分组与多语言展示）';
+comment on column compliance_rule_category.id is '主键ID';
+comment on column compliance_rule_category.create_time is '创建时间';
+comment on column compliance_rule_category.create_by is '创建人';
+comment on column compliance_rule_category.update_time is '修改时间';
+comment on column compliance_rule_category.update_by is '修改人';
+comment on column compliance_rule_category.data_status is '数据状态：1启用，0停用';
+comment on column compliance_rule_category.del_flag is '逻辑删除标识：0未删除，1已删除';
+comment on column compliance_rule_category.version is '乐观锁版本号';
+comment on column compliance_rule_category.category_code is '场景分类唯一编码（对应 compliance_rule_definition.pillar）';
+comment on column compliance_rule_category.platform_scope is '适用平台范围：ios/android/both';
+comment on column compliance_rule_category.name_zh is '中文场景名称';
+comment on column compliance_rule_category.name_en is '英文场景名称';
+comment on column compliance_rule_category.description_zh is '中文场景说明';
+comment on column compliance_rule_category.description_en is '英文场景说明';
+comment on column compliance_rule_category.sort is '排序号，越小越靠前';
+
+create unique index if not exists uk_compliance_rule_category_code
+    on compliance_rule_category (category_code)
+    where del_flag = 0;
+
+/*==============================================================*/
 /* table: compliance_rule_definition                            */
 /*==============================================================*/
 create table if not exists compliance_rule_definition

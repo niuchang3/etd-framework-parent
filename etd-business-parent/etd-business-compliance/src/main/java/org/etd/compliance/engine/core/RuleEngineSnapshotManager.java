@@ -16,14 +16,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
+import org.etd.compliance.engine.entity.ComplianceRuleCategoryEntity;
 import org.etd.compliance.engine.entity.ComplianceRuleDefinitionEntity;
 import org.etd.compliance.engine.entity.ComplianceRuleI18nEntity;
 import org.etd.compliance.engine.entity.ComplianceRuleReleaseEntity;
 import org.etd.compliance.engine.entity.ComplianceSdkCatalogEntity;
+import org.etd.compliance.engine.mapper.ComplianceRuleCategoryMapper;
 import org.etd.compliance.engine.mapper.ComplianceRuleDefinitionMapper;
 import org.etd.compliance.engine.mapper.ComplianceRuleI18nMapper;
 import org.etd.compliance.engine.mapper.ComplianceRuleReleaseMapper;
 import org.etd.compliance.engine.mapper.ComplianceSdkCatalogMapper;
+import org.etd.compliance.engine.model.RuleCategoryModel;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
@@ -46,6 +49,7 @@ public class RuleEngineSnapshotManager {
 
     private final ComplianceRuleReleaseMapper releaseMapper;
     private final ComplianceSdkCatalogMapper sdkMapper;
+    private final ComplianceRuleCategoryMapper categoryMapper;
     private final ComplianceRuleDefinitionMapper ruleMapper;
     private final ComplianceRuleI18nMapper i18nMapper;
     private final ObjectMapper objectMapper;
@@ -71,15 +75,42 @@ public class RuleEngineSnapshotManager {
         String releaseVersion = loadPublishedReleaseVersion();
         List<SdkCatalogModel> sdks = loadSdks();
         Map<String, SdkCatalogModel> sdkByCode = indexSdksByCode(sdks);
+        List<RuleCategoryModel> categories = loadCategories();
         List<RuleDefinitionModel> rules = loadRules();
         Map<Long, Map<String, RuleI18nModel>> i18nMap = loadI18nMap();
 
         RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
-                releaseVersion, Instant.now(), sdks, sdkByCode, rules, i18nMap);
+                releaseVersion, Instant.now(), sdks, sdkByCode, categories, rules, i18nMap);
         snapshotRef.set(snapshot);
-        log.info("Loaded compliance rule snapshot version={}, sdks={}, rules={}",
-                releaseVersion, sdks.size(), rules.size());
+        log.info("Loaded compliance rule snapshot version={}, categories={}, sdks={}, rules={}",
+                releaseVersion, categories.size(), sdks.size(), rules.size());
         return snapshot;
+    }
+
+    private List<RuleCategoryModel> loadCategories() {
+        LambdaQueryWrapper<ComplianceRuleCategoryEntity> query =
+                new LambdaQueryWrapper<ComplianceRuleCategoryEntity>();
+        query.eq(ComplianceRuleCategoryEntity::getDataStatus, BasicConstant.DataStatus.ENABLED_CODE);
+        query.orderByAsc(ComplianceRuleCategoryEntity::getSort);
+        List<ComplianceRuleCategoryEntity> entities = categoryMapper.selectList(query);
+        List<RuleCategoryModel> models = new ArrayList<RuleCategoryModel>(entities.size());
+        for (ComplianceRuleCategoryEntity entity : entities) {
+            models.add(toCategoryModel(entity));
+        }
+        return models;
+    }
+
+    private RuleCategoryModel toCategoryModel(ComplianceRuleCategoryEntity entity) {
+        RuleCategoryModel model = new RuleCategoryModel();
+        model.setId(entity.getId());
+        model.setCategoryCode(entity.getCategoryCode());
+        model.setPlatformScope(entity.getPlatformScope());
+        model.setNameZh(entity.getNameZh());
+        model.setNameEn(entity.getNameEn());
+        model.setDescriptionZh(entity.getDescriptionZh());
+        model.setDescriptionEn(entity.getDescriptionEn());
+        model.setSort(entity.getSort());
+        return model;
     }
 
     private String loadPublishedReleaseVersion() {

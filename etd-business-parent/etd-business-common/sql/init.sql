@@ -268,10 +268,30 @@ values (1000010, null, current_timestamp, 1, current_timestamp, 1, 1,
        (1000201, null, current_timestamp, 1, current_timestamp, 1, 1,
         '合规引擎', '/compliance', null, 'SafetyCertificateOutlined', 'DIRECTORY', 40, null),
        (1000202, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
-        '合规扫描测试台', '/compliance/scanner', '@/views/compliance/scanner/index.vue', 'ScanOutlined', 'MENU', 10,
+        '合规体检扫描', '/compliance/scanner', '@/views/compliance/scanner/index.vue', 'SafetyCertificateOutlined', 'MENU', 10,
+        'compliance:engine'),
+       (1000203, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
+        '检测项与场景目录', '/compliance/catalog', '@/views/compliance/catalog/index.vue', 'AppstoreOutlined', 'MENU', 20,
+        'compliance:engine'),
+       (1000204, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
+        'SDK 指纹目录', '/compliance/sdks', '@/views/compliance/sdks/index.vue', 'ApiOutlined', 'MENU', 30,
+        'compliance:engine'),
+       (1000205, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
+        '扫描历史与趋势', '/compliance/history', '@/views/compliance/history/index.vue', 'FileTextOutlined', 'MENU', 40,
+        'compliance:engine'),
+       (1000206, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
+        '未知 SDK 需求池', '/compliance/unknown-sdks', '@/views/compliance/unknown-sdks/index.vue', 'TagsOutlined', 'MENU', 50,
+        'compliance:engine'),
+       (1000207, 1000201, current_timestamp, 1, current_timestamp, 1, 1,
+        '官方政策巡检', '/compliance/policy-sources', '@/views/compliance/policy-sources/index.vue', 'BellOutlined', 'MENU', 60,
         'compliance:engine')
 on conflict (id) do update
-set menu_router = excluded.menu_router, permission_code = excluded.permission_code;
+set menu_name = excluded.menu_name,
+    menu_path = excluded.menu_path,
+    menu_router = excluded.menu_router,
+    menu_icon = excluded.menu_icon,
+    sort = excluded.sort,
+    permission_code = excluded.permission_code;
 
 -- sys_config 初始化。
 insert into sys_config (id, create_time, create_by, update_time, update_by, data_status, parameter_key,
