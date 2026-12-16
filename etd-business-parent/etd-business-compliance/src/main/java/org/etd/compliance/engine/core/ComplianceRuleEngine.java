@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.Getter;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
@@ -19,6 +21,7 @@ import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
 import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.model.TrademarkCatalogModel;
 import org.springframework.stereotype.Component;
 
 /** 4 大支柱确定性合规规则评估引擎：逐条输出失败项与通过项，均附带官方条款原文出处。 */
@@ -71,7 +74,9 @@ public class ComplianceRuleEngine {
                     || Boolean.TRUE.equals(request.getSkipDomainProbe());
         }
         if (ComplianceEngineConstant.EVAL_METADATA_TERMS_CHECK.equals(type)) {
-            return request.getStoreDescriptionText() == null || request.getStoreDescriptionText().isBlank();
+            return isBlank(request.getStoreDescriptionText())
+                    && isBlank(request.getStoreTitle())
+                    && isBlank(request.getAppDisplayName());
         }
         if (ComplianceEngineConstant.EVAL_MIN_IOS_SDK.equals(type)) {
             return request.getIosBuildSdkVersion() == null || request.getIosBuildSdkVersion().isBlank();
@@ -90,6 +95,27 @@ public class ComplianceRuleEngine {
         }
         if (ComplianceEngineConstant.EVAL_AAB_BASE_SIZE_LIMIT.equals(type)) {
             return request.getPackageSizeBytes() == null || request.getPackageSizeBytes() <= 0L;
+        }
+        if (ComplianceEngineConstant.EVAL_METADATA_PROMOTIONAL_CHECK.equals(type)) {
+            return isBlank(request.getStoreTitle()) && isBlank(request.getAppDisplayName());
+        }
+        if (ComplianceEngineConstant.EVAL_PRIVACY_ENTITY_CONSISTENCY.equals(type)) {
+            boolean noEntityInput = isBlank(request.getDeveloperEntityName())
+                    && isBlank(request.getDeveloperContactEmail());
+            return noEntityInput || probeResult == null || !probeResult.isPrivacyPolicyReachable();
+        }
+        if (ComplianceEngineConstant.EVAL_AD_LANDING_PAGE_PROBE.equals(type)) {
+            return isBlank(request.getAdLandingPageUrl())
+                    || Boolean.TRUE.equals(request.getSkipDomainProbe())
+                    || probeResult == null;
+        }
+        if (ComplianceEngineConstant.EVAL_AD_COPY_POLICY_CHECK.equals(type)) {
+            return isBlank(request.getAdCopyText());
+        }
+        if (ComplianceEngineConstant.EVAL_SUPPORT_URL_PROBE.equals(type)) {
+            return isBlank(request.getSupportUrl())
+                    || Boolean.TRUE.equals(request.getSkipDomainProbe())
+                    || probeResult == null;
         }
         return false;
     }
@@ -137,7 +163,7 @@ public class ComplianceRuleEngine {
             return evalMinTargetSdk(cond, request);
         }
         if (ComplianceEngineConstant.EVAL_MIN_SDK_VERSION.equals(type)) {
-            return evalMinSdkVersion(detectedSdks);
+            return evalMinSdkVersion(cond, detectedSdks);
         }
         if (ComplianceEngineConstant.EVAL_MISSING_MANIFEST_KEY.equals(type)) {
             return evalMissingManifestKey(cond, request, detectedSdks);
@@ -197,7 +223,7 @@ public class ComplianceRuleEngine {
             return evalDeepLinkProbe(request, probeResult);
         }
         if (ComplianceEngineConstant.EVAL_METADATA_TERMS_CHECK.equals(type)) {
-            return evalMetadataTermsCheck(request);
+            return evalMetadataTermsCheck(cond, request);
         }
         if (ComplianceEngineConstant.EVAL_VERTICAL_COMPLIANCE_CHECK.equals(type)) {
             return evalVerticalComplianceCheck(request);
@@ -268,7 +294,288 @@ public class ComplianceRuleEngine {
         if (ComplianceEngineConstant.EVAL_BINARY_HYGIENE_CHECK.equals(type)) {
             return evalBinaryHygieneCheck(cond, request, detectedSdks);
         }
+        if (ComplianceEngineConstant.EVAL_TRADEMARK_IMPERSONATION_CHECK.equals(type)) {
+            return evalTrademarkImpersonationCheck(cond, request, snapshot);
+        }
+        if (ComplianceEngineConstant.EVAL_METADATA_PROMOTIONAL_CHECK.equals(type)) {
+            return evalMetadataPromotionalCheck(cond, request);
+        }
+        if (ComplianceEngineConstant.EVAL_PRIVACY_ENTITY_CONSISTENCY.equals(type)) {
+            return evalPrivacyEntityConsistency(probeResult);
+        }
+        if (ComplianceEngineConstant.EVAL_AD_LANDING_PAGE_PROBE.equals(type)) {
+            return evalAdLandingPageProbe(cond, probeResult);
+        }
+        if (ComplianceEngineConstant.EVAL_AD_COPY_POLICY_CHECK.equals(type)) {
+            return evalAdCopyPolicyCheck(cond, request);
+        }
+        if (ComplianceEngineConstant.EVAL_SUPPORT_URL_PROBE.equals(type)) {
+            return evalSupportUrlProbe(probeResult);
+        }
         return null;
+    }
+
+    private static final List<String> SAFE_COMPATIBILITY_PREFIXES = List.of(
+            "compatible with ", "works on ", "works with ", "designed for ",
+            "supports ", "not affiliated with ", "independent of ", "trademark of ", "trademarks of ");
+
+    private static final Set<String> PLATFORM_PACKAGE_TOKENS = Set.of("ios", "android");
+
+    private Map<String, String> evalTrademarkImpersonationCheck(
+            JsonNode cond, ScanRequestDTO request, RuleEngineSnapshot snapshot) {
+        List<TrademarkCatalogModel> trademarks = snapshot.getTrademarks();
+        if (trademarks == null || trademarks.isEmpty()) {
+            return null;
+        }
+        boolean checkTitle = cond.path("checkTitle").asBoolean(true);
+        boolean checkPackage = cond.path("checkPackageName").asBoolean(true);
+        boolean checkDesc = cond.path("checkDescription").asBoolean(true);
+        boolean allowSafePhrase = cond.path("allowSafeCompatibilityPhrase").asBoolean(true);
+        Set<String> matched = new LinkedHashSet<String>();
+        for (TrademarkCatalogModel brand : trademarks) {
+            evaluateSingleBrand(brand, request, checkTitle, checkPackage, checkDesc, allowSafePhrase, matched);
+        }
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("matchedBrands", String.join(", ", matched));
+        return params;
+    }
+
+    private void evaluateSingleBrand(
+            TrademarkCatalogModel brand,
+            ScanRequestDTO request,
+            boolean checkTitle,
+            boolean checkPackage,
+            boolean checkDesc,
+            boolean allowSafePhrase,
+            Set<String> matched) {
+        List<String> terms = collectBrandTerms(brand);
+        if (checkTitle && matchesTitleFields(request, terms)) {
+            matched.add(brand.getBrandName() + " (title)");
+            return;
+        }
+        if (checkPackage && matchesPackageIdentifier(request.getAppIdentifier(), terms)) {
+            matched.add(brand.getBrandName() + " (package)");
+            return;
+        }
+        boolean isTitleOnly = ComplianceEngineConstant.TRADEMARK_SCOPE_TITLE_ONLY
+                .equalsIgnoreCase(brand.getMatchScope());
+        if (checkDesc && !isTitleOnly
+                && matchesDescriptionRisk(request.getStoreDescriptionText(), terms, allowSafePhrase)) {
+            matched.add(brand.getBrandName() + " (description)");
+        }
+    }
+
+    private List<String> collectBrandTerms(TrademarkCatalogModel brand) {
+        List<String> terms = new ArrayList<String>();
+        if (!isBlank(brand.getBrandName())) {
+            terms.add(brand.getBrandName().trim());
+        }
+        if (brand.getAliases() != null) {
+            for (String alias : brand.getAliases()) {
+                if (!isBlank(alias)) {
+                    terms.add(alias.trim());
+                }
+            }
+        }
+        return terms;
+    }
+
+    private boolean matchesTitleFields(ScanRequestDTO request, List<String> terms) {
+        for (String term : terms) {
+            if (containsBoundaryTerm(request.getStoreTitle(), term)
+                    || containsBoundaryTerm(request.getAppDisplayName(), term)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesPackageIdentifier(String appIdentifier, List<String> terms) {
+        if (isBlank(appIdentifier)) {
+            return false;
+        }
+        String[] segments = appIdentifier.toLowerCase(Locale.ROOT).split("[._-]+");
+        for (String term : terms) {
+            String compact = term.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+            if (compact.length() < 4 || PLATFORM_PACKAGE_TOKENS.contains(compact)) {
+                continue;
+            }
+            for (String segment : segments) {
+                if (compact.equals(segment)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesDescriptionRisk(String description, List<String> terms, boolean allowSafePhrase) {
+        if (isBlank(description)) {
+            return false;
+        }
+        String lowerDesc = description.toLowerCase(Locale.ROOT);
+        for (String term : terms) {
+            Pattern pattern = buildBoundaryPattern(term);
+            Matcher matcher = pattern.matcher(lowerDesc);
+            boolean hasRiskyOccurrence = false;
+            while (matcher.find()) {
+                if (!allowSafePhrase || !isProtectedCompatibilityContext(lowerDesc, matcher.start(), matcher.end())) {
+                    hasRiskyOccurrence = true;
+                    break;
+                }
+            }
+            if (hasRiskyOccurrence) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isProtectedCompatibilityContext(String lowerDesc, int matchStart, int matchEnd) {
+        String after = lowerDesc.substring(matchEnd, Math.min(lowerDesc.length(), matchEnd + 24));
+        if (after.startsWith(" icon") || after.startsWith(" theme") || after.startsWith(" launcher")) {
+            return false;
+        }
+        int prefixStart = Math.max(0, matchStart - 32);
+        String before = lowerDesc.substring(prefixStart, matchStart);
+        if (before.endsWith("official ") || before.endsWith("by ")) {
+            return false;
+        }
+        for (String safePrefix : SAFE_COMPATIBILITY_PREFIXES) {
+            if (before.endsWith(safePrefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, String> evalMetadataPromotionalCheck(JsonNode cond, ScanRequestDTO request) {
+        String title = !isBlank(request.getStoreTitle()) ? request.getStoreTitle() : request.getAppDisplayName();
+        if (isBlank(title)) {
+            return null;
+        }
+        JsonNode forbidden = cond.path("forbiddenTitleTerms");
+        if (!forbidden.isArray() || forbidden.isEmpty()) {
+            return null;
+        }
+        List<String> matched = new ArrayList<String>();
+        for (JsonNode item : forbidden) {
+            String term = item.asText("").trim();
+            if (!term.isEmpty() && containsBoundaryTerm(title, term)) {
+                matched.add(term);
+            }
+        }
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("matchedPromoTerms", String.join(", ", matched));
+        return params;
+    }
+
+    private Map<String, String> evalPrivacyEntityConsistency(AppAdsTxtProbeVO probeResult) {
+        if (probeResult == null || !probeResult.isPrivacyPolicyReachable()) {
+            return null;
+        }
+        List<String> missing = probeResult.getPrivacyPolicyMissingEntityInfo();
+        if (missing == null || missing.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("missingEntityInfo", String.join(", ", missing));
+        return params;
+    }
+
+    private Map<String, String> evalAdLandingPageProbe(JsonNode cond, AppAdsTxtProbeVO probeResult) {
+        if (probeResult == null) {
+            return null;
+        }
+        int maxRedirects = cond.path("maxRedirects").asInt(2);
+        List<String> issues = new ArrayList<String>();
+        if (!probeResult.isAdLandingPageHttps()) {
+            issues.add("non-HTTPS landing page");
+        }
+        if (!probeResult.isAdLandingPageReachable()) {
+            String err = !isBlank(probeResult.getAdLandingPageError())
+                    ? probeResult.getAdLandingPageError()
+                    : "HTTP " + probeResult.getAdLandingPageHttpStatus();
+            issues.add("unreachable (" + err + ")");
+        }
+        if (probeResult.isAdLandingPageCrossDomainRedirect()) {
+            issues.add("cross-domain redirect to " + probeResult.getAdLandingPageFinalUrl());
+        }
+        if (probeResult.getAdLandingPageRedirectCount() > maxRedirects) {
+            issues.add("excessive redirects (" + probeResult.getAdLandingPageRedirectCount() + ")");
+        }
+        List<String> missingElements = probeResult.getAdLandingPageMissingElements();
+        if (missingElements != null && !missingElements.isEmpty()) {
+            issues.add("missing required disclosures: " + String.join(", ", missingElements));
+        }
+        if (issues.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("landingPageIssues", String.join("; ", issues));
+        return params;
+    }
+
+    private Map<String, String> evalSupportUrlProbe(AppAdsTxtProbeVO probeResult) {
+        if (probeResult == null) {
+            return null;
+        }
+        if (probeResult.isSupportUrlHttps() && probeResult.isSupportUrlReachable()) {
+            return null;
+        }
+        String reason = !isBlank(probeResult.getSupportUrlError())
+                ? probeResult.getSupportUrlError()
+                : "HTTP " + probeResult.getSupportUrlHttpStatus();
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("supportUrlError", reason);
+        return params;
+    }
+
+    private Map<String, String> evalAdCopyPolicyCheck(JsonNode cond, ScanRequestDTO request) {
+        String adCopy = request.getAdCopyText();
+        if (isBlank(adCopy)) {
+            return null;
+        }
+        JsonNode forbidden = cond.path("forbiddenAdCopyTerms");
+        if (!forbidden.isArray() || forbidden.isEmpty()) {
+            return null;
+        }
+        List<String> matched = new ArrayList<String>();
+        for (JsonNode item : forbidden) {
+            String term = item.asText("").trim();
+            if (!term.isEmpty() && containsBoundaryTerm(adCopy, term)) {
+                matched.add(term);
+            }
+        }
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("matchedAdCopyTerms", String.join(", ", matched));
+        return params;
+    }
+
+    private boolean containsBoundaryTerm(String text, String term) {
+        if (isBlank(text) || isBlank(term)) {
+            return false;
+        }
+        Pattern pattern = buildBoundaryPattern(term);
+        return pattern.matcher(text.toLowerCase(Locale.ROOT)).find();
+    }
+
+    private Pattern buildBoundaryPattern(String term) {
+        String quoted = Pattern.quote(term.toLowerCase(Locale.ROOT));
+        return Pattern.compile("(?<![a-z0-9])" + quoted + "(?![a-z0-9])");
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private Map<String, String> evalBinaryHygieneCheck(
@@ -865,7 +1172,11 @@ public class ComplianceRuleEngine {
         return params;
     }
 
-    private Map<String, String> evalMetadataTermsCheck(ScanRequestDTO request) {
+    private Map<String, String> evalMetadataTermsCheck(JsonNode cond, ScanRequestDTO request) {
+        JsonNode customTerms = cond.path("forbiddenTerms");
+        if (customTerms.isArray() && !customTerms.isEmpty()) {
+            return evalCustomForbiddenTerms(customTerms, request);
+        }
         String text = request.getStoreDescriptionText();
         if (text == null || text.isBlank()) {
             return null;
@@ -883,6 +1194,40 @@ public class ComplianceRuleEngine {
         Map<String, String> params = new HashMap<String, String>();
         params.put("matchedTerms", String.join(", ", matched));
         return params;
+    }
+
+    private Map<String, String> evalCustomForbiddenTerms(JsonNode customTerms, ScanRequestDTO request) {
+        String combined = buildCombinedMetadataText(request);
+        if (combined.isEmpty()) {
+            return null;
+        }
+        List<String> matched = new ArrayList<String>();
+        for (JsonNode item : customTerms) {
+            String term = item.asText("").trim();
+            if (!term.isEmpty() && containsBoundaryTerm(combined, term)) {
+                matched.add(term);
+            }
+        }
+        if (matched.isEmpty()) {
+            return null;
+        }
+        Map<String, String> params = new HashMap<String, String>();
+        params.put("matchedTerms", String.join(", ", matched));
+        return params;
+    }
+
+    private String buildCombinedMetadataText(ScanRequestDTO request) {
+        StringBuilder sb = new StringBuilder();
+        if (!isBlank(request.getStoreTitle())) {
+            sb.append(request.getStoreTitle()).append(' ');
+        }
+        if (!isBlank(request.getAppDisplayName())) {
+            sb.append(request.getAppDisplayName()).append(' ');
+        }
+        if (!isBlank(request.getStoreDescriptionText())) {
+            sb.append(request.getStoreDescriptionText());
+        }
+        return sb.toString().trim();
     }
 
     private void collectMatchedWords(String lowerText, List<String> forbiddenWords, List<String> matched) {
@@ -1068,9 +1413,13 @@ public class ComplianceRuleEngine {
         return params;
     }
 
-    private Map<String, String> evalMinSdkVersion(List<DetectedSdkVO> detectedSdks) {
+    private Map<String, String> evalMinSdkVersion(JsonNode cond, List<DetectedSdkVO> detectedSdks) {
+        String targetSdkCode = cond.path("sdkCode").asText("");
         List<String> outdated = new ArrayList<String>();
         for (DetectedSdkVO sdk : detectedSdks) {
+            if (!targetSdkCode.isEmpty() && !targetSdkCode.equalsIgnoreCase(sdk.getSdkCode())) {
+                continue;
+            }
             if (Boolean.FALSE.equals(sdk.getVersionCompliant())) {
                 outdated.add(sdk.getSdkName() + " (" + sdk.getDetectedVersion()
                         + " < " + sdk.getMinCompliantVersion() + ")");
@@ -1663,6 +2012,27 @@ public class ComplianceRuleEngine {
         }
         if ("hasAccountDeletionWebUrl".equals(fieldName)) {
             return Boolean.TRUE.equals(request.getHasAccountDeletionWebUrl());
+        }
+        if ("hasIapProductsSubmittedVerified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasIapProductsSubmittedVerified());
+        }
+        if ("requiresPushNotificationToUse".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getRequiresPushNotificationToUse());
+        }
+        if ("blocksAppWhenPermissionDenied".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getBlocksAppWhenPermissionDenied());
+        }
+        if ("declaresIpadSupport".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getDeclaresIpadSupport());
+        }
+        if ("hasIpadLayoutVerified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasIpadLayoutVerified());
+        }
+        if ("hasPlayAccountHoldVerified".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasPlayAccountHoldVerified());
+        }
+        if ("hasIncentivizedReviewOrDeceptiveAds".equals(fieldName)) {
+            return Boolean.TRUE.equals(request.getHasIncentivizedReviewOrDeceptiveAds());
         }
         return false;
     }

@@ -25,6 +25,12 @@ public class ScanRequestDTO {
     /** 应用版本号。 */
     private String appVersion;
 
+    /** 应用显示名称（来自 AndroidManifest android:label 或 iOS CFBundleDisplayName）。 */
+    private String appDisplayName;
+
+    /** 商店提审标题（选填，用于检测第三方商标冒充与标题违禁营销词）。 */
+    private String storeTitle;
+
     /** Android targetSdkVersion。 */
     private Integer targetSdkVersion;
 
@@ -354,4 +360,40 @@ public class ScanRequestDTO {
 
     /** 支持账号体系的应用是否已提供网页端（Web URL）账号删除入口。 */
     private Boolean hasAccountDeletionWebUrl = Boolean.FALSE;
+
+    /** 开发者主体/公司名称（选填，用于 DDA 11.4 隐私政策正文一致性校验）。 */
+    private String developerEntityName;
+
+    /** 开发者公开联系邮箱（选填，用于 DDA 11.4 隐私政策正文一致性校验）。 */
+    private String developerContactEmail;
+
+    /** 广告投放落地页 URL（选填，用于探测跳转链路、Cloaking 风险与必备条款）。 */
+    private String adLandingPageUrl;
+
+    /** 广告投放文案文本（选填，用于检测绝对化承诺与个人特征攻击等违禁词）。 */
+    private String adCopyText;
+
+    /** App Store 必填技术支持页面 URL（Guideline 1.5 在线可达性探测）。 */
+    private String supportUrl;
+
+    /** Apple 2.1(b)：是否已确认全部 IAP/订阅商品已随版本提交审核、含审核截图且 Paid Apps 协议已生效。 */
+    private Boolean hasIapProductsSubmittedVerified = Boolean.FALSE;
+
+    /** Apple 4.5.4：是否将开启推送通知作为使用 App 的强制前提条件。 */
+    private Boolean requiresPushNotificationToUse = Boolean.FALSE;
+
+    /** Apple 5.1.1(ii)：用户拒绝非必要系统权限后是否强制阻断或无“暂不”按钮。 */
+    private Boolean blocksAppWhenPermissionDenied = Boolean.FALSE;
+
+    /** Apple 2.4.1：是否声明支持 iPad（含 Universal App）。 */
+    private Boolean declaresIpadSupport = Boolean.FALSE;
+
+    /** Apple 2.4.1：是否已完成 iPad 大屏布局与横竖屏适配核验。 */
+    private Boolean hasIpadLayoutVerified = Boolean.FALSE;
+
+    /** Google Play 订阅：是否已正确接入 Account Hold / Pause / Grace Period 状态同步。 */
+    private Boolean hasPlayAccountHoldVerified = Boolean.FALSE;
+
+    /** Apple 1.1.7 / Google Ratings & Deceptive Ads：是否存在诱导好评换奖励、拦截差评或欺骗性广告行为。 */
+    private Boolean hasIncentivizedReviewOrDeceptiveAds = Boolean.FALSE;
 }

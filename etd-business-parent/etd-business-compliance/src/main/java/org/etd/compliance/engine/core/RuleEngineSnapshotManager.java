@@ -21,16 +21,19 @@ import org.etd.compliance.engine.entity.ComplianceRuleDefinitionEntity;
 import org.etd.compliance.engine.entity.ComplianceRuleI18nEntity;
 import org.etd.compliance.engine.entity.ComplianceRuleReleaseEntity;
 import org.etd.compliance.engine.entity.ComplianceSdkCatalogEntity;
+import org.etd.compliance.engine.entity.ComplianceTrademarkCatalogEntity;
 import org.etd.compliance.engine.mapper.ComplianceRuleCategoryMapper;
 import org.etd.compliance.engine.mapper.ComplianceRuleDefinitionMapper;
 import org.etd.compliance.engine.mapper.ComplianceRuleI18nMapper;
 import org.etd.compliance.engine.mapper.ComplianceRuleReleaseMapper;
 import org.etd.compliance.engine.mapper.ComplianceSdkCatalogMapper;
+import org.etd.compliance.engine.mapper.ComplianceTrademarkCatalogMapper;
 import org.etd.compliance.engine.model.RuleCategoryModel;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
 import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.model.TrademarkCatalogModel;
 import org.etd.framework.common.core.constants.BasicConstant;
 import org.springframework.stereotype.Component;
 
@@ -52,6 +55,7 @@ public class RuleEngineSnapshotManager {
     private final ComplianceRuleCategoryMapper categoryMapper;
     private final ComplianceRuleDefinitionMapper ruleMapper;
     private final ComplianceRuleI18nMapper i18nMapper;
+    private final ComplianceTrademarkCatalogMapper trademarkMapper;
     private final ObjectMapper objectMapper;
 
     private final AtomicReference<RuleEngineSnapshot> snapshotRef = new AtomicReference<RuleEngineSnapshot>();
@@ -78,13 +82,45 @@ public class RuleEngineSnapshotManager {
         List<RuleCategoryModel> categories = loadCategories();
         List<RuleDefinitionModel> rules = loadRules();
         Map<Long, Map<String, RuleI18nModel>> i18nMap = loadI18nMap();
+        List<TrademarkCatalogModel> trademarks = loadTrademarks();
 
         RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
-                releaseVersion, Instant.now(), sdks, sdkByCode, categories, rules, i18nMap);
+                releaseVersion, Instant.now(), sdks, sdkByCode, categories, rules, i18nMap, trademarks);
         snapshotRef.set(snapshot);
-        log.info("Loaded compliance rule snapshot version={}, categories={}, sdks={}, rules={}",
-                releaseVersion, categories.size(), sdks.size(), rules.size());
+        log.info("Loaded compliance rule snapshot version={}, categories={}, sdks={}, rules={}, trademarks={}",
+                releaseVersion, categories.size(), sdks.size(), rules.size(), trademarks.size());
         return snapshot;
+    }
+
+    private List<TrademarkCatalogModel> loadTrademarks() {
+        LambdaQueryWrapper<ComplianceTrademarkCatalogEntity> query =
+                new LambdaQueryWrapper<ComplianceTrademarkCatalogEntity>();
+        query.eq(ComplianceTrademarkCatalogEntity::getDataStatus, BasicConstant.DataStatus.ENABLED_CODE);
+        query.orderByAsc(ComplianceTrademarkCatalogEntity::getSort);
+        query.orderByAsc(ComplianceTrademarkCatalogEntity::getId);
+        List<ComplianceTrademarkCatalogEntity> entities = trademarkMapper.selectList(query);
+        List<TrademarkCatalogModel> models = new ArrayList<TrademarkCatalogModel>(entities.size());
+        for (ComplianceTrademarkCatalogEntity entity : entities) {
+            models.add(toTrademarkModel(entity));
+        }
+        return models;
+    }
+
+    private TrademarkCatalogModel toTrademarkModel(ComplianceTrademarkCatalogEntity entity) {
+        TrademarkCatalogModel model = new TrademarkCatalogModel();
+        model.setId(entity.getId());
+        model.setBrandCode(entity.getBrandCode());
+        model.setBrandName(entity.getBrandName());
+        model.setBrandCategory(entity.getBrandCategory());
+        model.setAliases(readJson(entity.getAliasesJson(), LIST_STRING_TYPE, Collections.emptyList()));
+        model.setOwnerEntity(entity.getOwnerEntity());
+        model.setRiskLevel(entity.getRiskLevel());
+        model.setMatchScope(entity.getMatchScope());
+        model.setSourceCode(entity.getSourceCode());
+        model.setSourceUrl(entity.getSourceUrl());
+        model.setVerifiedAt(entity.getVerifiedAt());
+        model.setSort(entity.getSort());
+        return model;
     }
 
     private List<RuleCategoryModel> loadCategories() {

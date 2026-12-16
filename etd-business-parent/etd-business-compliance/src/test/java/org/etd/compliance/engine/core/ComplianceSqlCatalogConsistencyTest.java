@@ -25,6 +25,7 @@ import java.util.Set;
 import org.etd.compliance.engine.config.ComplianceProbeProperties;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
+import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
 import org.etd.compliance.engine.controller.vo.ArtifactsBundleVO;
 import org.etd.compliance.engine.controller.vo.ComplianceFindingVO;
 import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
@@ -33,6 +34,7 @@ import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
 import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.model.TrademarkCatalogModel;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -56,9 +58,10 @@ class ComplianceSqlCatalogConsistencyTest {
         try (Connection conn = openH2WithComplianceSql()) {
             RuleEngineSnapshot snapshot = buildSnapshotFromDatabase(conn);
 
-            Assertions.assertTrue(snapshot.getSdks().size() >= 79, "SDK 目录应至少包含 79 个");
+            Assertions.assertTrue(snapshot.getSdks().size() >= 84, "SDK 目录应至少包含 84 个");
             Assertions.assertTrue(snapshot.getCategories().size() >= 5, "场景分类治理表应至少包含 5 个分类");
-            Assertions.assertTrue(snapshot.getRules().size() >= 192, "规则定义应至少包含 192 条纯出海规则");
+            Assertions.assertTrue(snapshot.getRules().size() >= 217, "规则定义应至少包含 217 条纯出海规则");
+            Assertions.assertTrue(snapshot.getTrademarks().size() >= 50, "商标风控目录应至少包含 50 个海外高危品牌");
 
             Set<String> validCategoryCodes = new HashSet<String>();
             for (RuleCategoryModel cat : snapshot.getCategories()) {
@@ -259,6 +262,182 @@ class ComplianceSqlCatalogConsistencyTest {
                 "google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0\ninvalid.com, pub-999, UNKNOWN_REL\n");
         Assertions.assertTrue(parsedDomains.contains("google.com"));
         Assertions.assertFalse(parsedDomains.contains("invalid.com"));
+
+        // 11. 商店元数据商标冒充检测：One UI 图标包应命中，安全兼容描述豁免，TITLE_ONLY 词仅在标题命中
+        verifyTrademarkAndPromotionalChecks(snapshot);
+
+        // 12. 社区高频封号风控规则：广告 SDK 反模式、审核变脸开关、DDA 11.4 主体一致性、投放落地页与文案
+        verifyCommunityBanRiskRules(snapshot);
+
+        // 13. Apple & Google 全量缺口补齐规则回归（2.1(b)、2.5.2、1.5、IPv6、HealthKit、代理黑名单 SDK、Billing 最低版本等）
+        verifyStoreGapClosureRules(snapshot);
+    }
+
+    private void verifyTrademarkAndPromotionalChecks(RuleEngineSnapshot snapshot) {
+        ScanRequestDTO oneUiPack = new ScanRequestDTO();
+        oneUiPack.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+        oneUiPack.setAppIdentifier("com.indie.minimal.icons");
+        oneUiPack.setStoreTitle("Minimal Icon Pack");
+        oneUiPack.setStoreDescriptionText("Bring fresh One UI icon pack style to your home screen.");
+        oneUiPack.setSkipDomainProbe(Boolean.TRUE);
+        ComplianceRuleEngine.EvaluationResult oneUiEval =
+                ruleEngine.evaluate(oneUiPack, Collections.emptyList(), null, snapshot, "zh");
+        List<String> oneUiCodes = oneUiEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertTrue(oneUiCodes.contains("STORE_METADATA_TRADEMARK_IMPERSONATION"));
+
+        ScanRequestDTO safeCompat = new ScanRequestDTO();
+        safeCompat.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+        safeCompat.setAppIdentifier("com.indie.clean.icons");
+        safeCompat.setStoreTitle("Clean Vector Icons");
+        safeCompat.setStoreDescriptionText("High pixel density vector icons compatible with Samsung devices.");
+        safeCompat.setSkipDomainProbe(Boolean.TRUE);
+        ComplianceRuleEngine.EvaluationResult safeEval =
+                ruleEngine.evaluate(safeCompat, Collections.emptyList(), null, snapshot, "zh");
+        List<String> safeCodes = safeEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertFalse(safeCodes.contains("STORE_METADATA_TRADEMARK_IMPERSONATION"));
+
+        ScanRequestDTO promoTitle = new ScanRequestDTO();
+        promoTitle.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+        promoTitle.setAppIdentifier("com.indie.promo.app");
+        promoTitle.setStoreTitle("Pixel Launcher #1 Best App Official");
+        promoTitle.setSkipDomainProbe(Boolean.TRUE);
+        ComplianceRuleEngine.EvaluationResult promoEval =
+                ruleEngine.evaluate(promoTitle, Collections.emptyList(), null, snapshot, "en");
+        List<String> promoCodes = promoEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertTrue(promoCodes.contains("STORE_METADATA_TRADEMARK_IMPERSONATION"));
+        Assertions.assertTrue(promoCodes.contains("STORE_METADATA_PROMOTIONAL_SPAM"));
+    }
+
+    private void verifyCommunityBanRiskRules(RuleEngineSnapshot snapshot) {
+        ScanRequestDTO adAntiPatternReq = new ScanRequestDTO();
+        adAntiPatternReq.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+        adAntiPatternReq.setAppIdentifier("com.demo.adban");
+        adAntiPatternReq.setRawDependencies(Collections.singletonList("com.google.android.gms.ads.:24.0.0"));
+        adAntiPatternReq.setBinaryHygieneFlags(Arrays.asList(
+                "AD_FAILED_RETRY_LOOP:onAdFailedToLoad -> loadAd()",
+                "AD_SDK_INIT_BEFORE_CONSENT:MobileAds.initialize in Application.onCreate",
+                "AD_BACKGROUND_REQUEST_OR_SHOW:WorkManager ad preload",
+                "REMOTE_CONFIG_REVIEW_SWITCH:is_in_review_mode hides paywall"));
+        adAntiPatternReq.setDeveloperEntityName("Acme Studio LLC");
+        adAntiPatternReq.setDeveloperContactEmail("support@acme.example");
+        adAntiPatternReq.setAdLandingPageUrl("https://promo.acme.example/offer");
+        adAntiPatternReq.setAdCopyText("Get rich quick with our 100% guaranteed results!");
+        adAntiPatternReq.setSkipDomainProbe(Boolean.FALSE);
+
+        SdkFingerprintMatcher.MatchResult adMatch =
+                matcher.match(adAntiPatternReq.getPlatform(), adAntiPatternReq.getRawDependencies(), snapshot);
+
+        AppAdsTxtProbeVO mockProbe = new AppAdsTxtProbeVO();
+        mockProbe.setPrivacyPolicyReachable(true);
+        mockProbe.setPrivacyPolicyMissingEntityInfo(Collections.singletonList("entity:Acme Studio LLC"));
+        mockProbe.setAdLandingPageHttps(true);
+        mockProbe.setAdLandingPageReachable(true);
+        mockProbe.setAdLandingPageRedirectCount(3);
+        mockProbe.setAdLandingPageCrossDomainRedirect(true);
+        mockProbe.setAdLandingPageFinalUrl("https://other-domain.example/landing");
+        mockProbe.setAdLandingPageMissingElements(Collections.singletonList("privacy_policy"));
+
+        ComplianceRuleEngine.EvaluationResult eval =
+                ruleEngine.evaluate(adAntiPatternReq, adMatch.getDetectedSdks(), mockProbe, snapshot, "zh");
+        List<String> hitCodes = eval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertTrue(hitCodes.contains("AD_FAILED_RETRY_LOOP"));
+        Assertions.assertTrue(hitCodes.contains("AD_SDK_INIT_BEFORE_CONSENT"));
+        Assertions.assertTrue(hitCodes.contains("AD_BACKGROUND_REQUEST_OR_SHOW"));
+        Assertions.assertTrue(hitCodes.contains("STORE_REMOTE_CONFIG_REVIEW_SWITCH"));
+        Assertions.assertTrue(hitCodes.contains("STORE_DDA_114_ENTITY_CONSISTENCY"));
+        Assertions.assertTrue(hitCodes.contains("AD_LANDING_PAGE_COMPLIANCE"));
+        Assertions.assertTrue(hitCodes.contains("AD_COPY_POLICY_VIOLATION"));
+
+        ComplianceProbeProperties probeProps = new ComplianceProbeProperties();
+        DomainComplianceProber prober = new DomainComplianceProber(probeProps);
+        String policyHtml = "<html><body><h1>Privacy Policy</h1>"
+                + "<p>This privacy policy describes how Acme Studio LLC collects and processes personal data "
+                + "across mobile applications and services. For privacy inquiries contact legal@acme.example "
+                + "or review our full data retention and user rights notice below.</p></body></html>";
+        List<String> missingEntity = prober.findMissingEntityInfoInPolicy(
+                policyHtml, "Acme Studio LLC", "support@acme.example");
+        Assertions.assertEquals(Collections.singletonList("email:support@acme.example"), missingEntity);
+
+        Assertions.assertTrue(prober.isCrossRootDomainRedirect("ads.acme.com", "https://tracker.other.net/go"));
+        Assertions.assertFalse(prober.isCrossRootDomainRedirect("ads.acme.com", "https://www.acme.com/app"));
+
+        String bareLandingHtml = "<html><body><h1>Special Limited Time Offer</h1>"
+                + "<p>Download our brand new application right now to enjoy exclusive features and fast "
+                + "onboarding on your mobile device with instant access and zero setup complexity.</p></body></html>";
+        List<String> missingLanding = prober.findMissingLandingPageElements(bareLandingHtml);
+        Assertions.assertTrue(missingLanding.contains("privacy_policy"));
+        Assertions.assertTrue(missingLanding.contains("contact_info"));
+    }
+
+    private void verifyStoreGapClosureRules(RuleEngineSnapshot snapshot) {
+        // Apple 缺口规则回归
+        ScanRequestDTO iosReq = new ScanRequestDTO();
+        iosReq.setPlatform(ComplianceEngineConstant.PLATFORM_IOS);
+        iosReq.setAppIdentifier("com.demo.ios.gap");
+        iosReq.setStoreTitle("Demo Beta App");
+        iosReq.setStoreDescriptionText("Coming soon! Measure blood pressure with your phone camera.");
+        iosReq.setSupportUrl("https://support.example.com/help");
+        iosReq.setHasSubscriptionModel(Boolean.TRUE);
+        iosReq.setHasIapProductsSubmittedVerified(Boolean.FALSE);
+        iosReq.setRequiresPushNotificationToUse(Boolean.TRUE);
+        iosReq.setBlocksAppWhenPermissionDenied(Boolean.TRUE);
+        iosReq.setDeclaresIpadSupport(Boolean.TRUE);
+        iosReq.setHasIpadLayoutVerified(Boolean.FALSE);
+        iosReq.setHasIncentivizedReviewOrDeceptiveAds(Boolean.TRUE);
+        iosReq.setRawDependencies(Collections.singletonList("GoogleMobileAds:12.0.0"));
+        iosReq.setBinaryHygieneFlags(Arrays.asList(
+                "IOS_HOT_UPDATE_DYNAMIC_CODE:JSPatch symbol",
+                "HARDCODED_IPV4_ADDRESS:http://203.0.113.10/api",
+                "IOS_HEALTHKIT_FRAMEWORK:HealthKit.framework"));
+        iosReq.setSkipDomainProbe(Boolean.FALSE);
+
+        SdkFingerprintMatcher.MatchResult iosMatch =
+                matcher.match(iosReq.getPlatform(), iosReq.getRawDependencies(), snapshot);
+        AppAdsTxtProbeVO iosProbe = new AppAdsTxtProbeVO();
+        iosProbe.setSupportUrlHttps(true);
+        iosProbe.setSupportUrlReachable(false);
+        iosProbe.setSupportUrlHttpStatus(404);
+
+        ComplianceRuleEngine.EvaluationResult iosEval =
+                ruleEngine.evaluate(iosReq, iosMatch.getDetectedSdks(), iosProbe, snapshot, "zh");
+        List<String> iosCodes = iosEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_21B_IAP_SUBMISSION"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_252_HOT_UPDATE_CODE"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_15_SUPPORT_URL_PROBE"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_21_IPV6_HARDCODED_IPV4"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_513_HEALTHKIT_AD_CONFLICT"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_454_FORCED_PUSH_OPTIN"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_511_PERMISSION_BLOCKING"));
+        Assertions.assertTrue(iosCodes.contains("IOS_GUIDELINE_241_IPAD_COMPATIBILITY"));
+        Assertions.assertTrue(iosCodes.contains("STORE_METADATA_BETA_PLACEHOLDER_TERMS"));
+        Assertions.assertTrue(iosCodes.contains("STORE_METADATA_MISLEADING_CLAIMS"));
+        Assertions.assertTrue(iosCodes.contains("STORE_INCENTIVIZED_REVIEWS_OR_DECEPTIVE_ADS"));
+
+        // Google Play 缺口规则回归
+        ScanRequestDTO androidReq = new ScanRequestDTO();
+        androidReq.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+        androidReq.setAppIdentifier("com.demo.android.gap");
+        androidReq.setHasSubscriptionModel(Boolean.TRUE);
+        androidReq.setHasPlayAccountHoldVerified(Boolean.FALSE);
+        androidReq.setRawDependencies(Arrays.asList(
+                "com.brightdata.:1.0.0",
+                "com.android.billingclient_billing:5.2.0"));
+        androidReq.setBinaryHygieneFlags(Arrays.asList(
+                "ANDROID_HIDDEN_LAUNCHER_ICON:setComponentEnabledSetting",
+                "ANDROID_EXTERNAL_APK_UPDATE_LINK:https://dl.example.com/app.apk"));
+        androidReq.setSkipDomainProbe(Boolean.TRUE);
+
+        SdkFingerprintMatcher.MatchResult androidMatch =
+                matcher.match(androidReq.getPlatform(), androidReq.getRawDependencies(), snapshot);
+        ComplianceRuleEngine.EvaluationResult androidEval =
+                ruleEngine.evaluate(androidReq, androidMatch.getDetectedSdks(), null, snapshot, "en");
+        List<String> androidCodes =
+                androidEval.getFindings().stream().map(ComplianceFindingVO::getRuleCode).toList();
+        Assertions.assertTrue(androidCodes.contains("ANDROID_PLAY_PROHIBITED_PROXY_SDK"));
+        Assertions.assertTrue(androidCodes.contains("ANDROID_PLAY_BILLING_LIBRARY_MIN_VERSION"));
+        Assertions.assertTrue(androidCodes.contains("ANDROID_STALKERWARE_HIDDEN_LAUNCHER"));
+        Assertions.assertTrue(androidCodes.contains("ANDROID_EXTERNAL_APK_SELF_UPDATE"));
+        Assertions.assertTrue(androidCodes.contains("ANDROID_PLAY_SUBSCRIPTION_ACCOUNT_HOLD"));
     }
 
     private void checkConditionBooleanFlags(RuleDefinitionModel rule, List<String> invalidFields) throws Exception {
@@ -358,7 +537,34 @@ class ComplianceSqlCatalogConsistencyTest {
         List<RuleCategoryModel> categories = loadCategories(conn);
         List<RuleDefinitionModel> rules = loadRules(conn);
         Map<Long, Map<String, RuleI18nModel>> i18nMap = loadI18n(conn);
-        return new RuleEngineSnapshot("sql-test", Instant.now(), sdks, sdkByCode, categories, rules, i18nMap);
+        List<TrademarkCatalogModel> trademarks = loadTrademarks(conn);
+        return new RuleEngineSnapshot("sql-test", Instant.now(), sdks, sdkByCode, categories, rules, i18nMap,
+                trademarks);
+    }
+
+    private List<TrademarkCatalogModel> loadTrademarks(Connection conn) throws Exception {
+        String sql = "select id, brand_code, brand_name, brand_category, aliases_json, owner_entity, "
+                + "risk_level, match_scope, source_code, source_url, sort "
+                + "from compliance_trademark_catalog where data_status = 1 and del_flag = 0 order by sort, id";
+        List<TrademarkCatalogModel> list = new ArrayList<TrademarkCatalogModel>();
+        try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                TrademarkCatalogModel m = new TrademarkCatalogModel();
+                m.setId(rs.getLong("id"));
+                m.setBrandCode(rs.getString("brand_code"));
+                m.setBrandName(rs.getString("brand_name"));
+                m.setBrandCategory(rs.getString("brand_category"));
+                m.setAliases(parseJson(rs.getString("aliases_json"), LIST_STRING_TYPE, Collections.emptyList()));
+                m.setOwnerEntity(rs.getString("owner_entity"));
+                m.setRiskLevel(rs.getString("risk_level"));
+                m.setMatchScope(rs.getString("match_scope"));
+                m.setSourceCode(rs.getString("source_code"));
+                m.setSourceUrl(rs.getString("source_url"));
+                m.setSort(rs.getInt("sort"));
+                list.add(m);
+            }
+        }
+        return list;
     }
 
     private List<RuleCategoryModel> loadCategories(Connection conn) throws Exception {

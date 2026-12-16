@@ -23,9 +23,26 @@ public class AppAdsTxtProbeVO {
     private int privacyPolicyHttpStatus;
     private String privacyPolicyError;
     private List<String> privacyPolicyMissingSdkMentions = new ArrayList<String>();
+    private List<String> privacyPolicyMissingEntityInfo = new ArrayList<String>();
 
     private String deepLinkWellKnownUrl;
     private boolean deepLinkReachable;
     private boolean deepLinkAppIdMatched;
     private String deepLinkError;
+
+    private String adLandingPageUrl;
+    private boolean adLandingPageHttps;
+    private boolean adLandingPageReachable;
+    private int adLandingPageHttpStatus;
+    private int adLandingPageRedirectCount;
+    private boolean adLandingPageCrossDomainRedirect;
+    private String adLandingPageFinalUrl;
+    private List<String> adLandingPageMissingElements = new ArrayList<String>();
+    private String adLandingPageError;
+
+    private String supportUrl;
+    private boolean supportUrlHttps;
+    private boolean supportUrlReachable;
+    private int supportUrlHttpStatus;
+    private String supportUrlError;
 }

@@ -4,9 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -76,6 +79,34 @@ public class ComplianceScanService {
         return scanHistoryMapper.selectList(query);
     }
 
+    /** 账号级存量应用连坐风险巡检：筛出长期未复扫（僵尸包）或最近一次扫描仍有阻断项的应用。 */
+    public List<ComplianceScanHistoryEntity> listStalePortfolioApps(int staleDays) {
+        int safeDays = Math.max(7, Math.min(staleDays, 365));
+        Instant cutoff = Instant.now().minus(safeDays, ChronoUnit.DAYS);
+        LambdaQueryWrapper<ComplianceScanHistoryEntity> query =
+                new LambdaQueryWrapper<ComplianceScanHistoryEntity>();
+        query.orderByDesc(ComplianceScanHistoryEntity::getScannedAt);
+        query.last("limit 500");
+        List<ComplianceScanHistoryEntity> recentScans = scanHistoryMapper.selectList(query);
+        Map<String, ComplianceScanHistoryEntity> latestByApp =
+                new LinkedHashMap<String, ComplianceScanHistoryEntity>();
+        for (ComplianceScanHistoryEntity item : recentScans) {
+            String key = item.getPlatform() + ":" + item.getAppIdentifier();
+            if (!latestByApp.containsKey(key)) {
+                latestByApp.put(key, item);
+            }
+        }
+        List<ComplianceScanHistoryEntity> riskyApps = new ArrayList<ComplianceScanHistoryEntity>();
+        for (ComplianceScanHistoryEntity latest : latestByApp.values()) {
+            boolean isStale = latest.getScannedAt() == null || latest.getScannedAt().isBefore(cutoff);
+            boolean hasBlocker = latest.getBlockerCount() != null && latest.getBlockerCount() > 0;
+            if (isStale || hasBlocker) {
+                riskyApps.add(latest);
+            }
+        }
+        return riskyApps;
+    }
+
     private void recordScanHistorySafely(ScanRequestDTO request, ScanReportVO report) {
         try {
             ComplianceScanHistoryEntity history = new ComplianceScanHistoryEntity();
@@ -109,7 +140,9 @@ public class ComplianceScanService {
         }
         boolean hasDomain = request.getDeveloperDomain() != null && !request.getDeveloperDomain().isBlank();
         boolean hasPrivacyUrl = request.getPrivacyPolicyUrl() != null && !request.getPrivacyPolicyUrl().isBlank();
-        if (!hasDomain && !hasPrivacyUrl) {
+        boolean hasLandingUrl = request.getAdLandingPageUrl() != null && !request.getAdLandingPageUrl().isBlank();
+        boolean hasSupportUrl = request.getSupportUrl() != null && !request.getSupportUrl().isBlank();
+        if (!hasDomain && !hasPrivacyUrl && !hasLandingUrl && !hasSupportUrl) {
             return null;
         }
         AppAdsTxtProbeVO probeResult = hasDomain
@@ -117,11 +150,22 @@ public class ComplianceScanService {
                         request.getDeveloperDomain(), collectAdDomains(detectedSdks), request.getAdMobAppId())
                 : new AppAdsTxtProbeVO();
         if (hasPrivacyUrl) {
-            domainProber.probePrivacyPolicyUrl(request.getPrivacyPolicyUrl(), detectedSdks, probeResult);
+            domainProber.probePrivacyPolicyUrl(
+                    request.getPrivacyPolicyUrl(),
+                    detectedSdks,
+                    request.getDeveloperEntityName(),
+                    request.getDeveloperContactEmail(),
+                    probeResult);
         }
         if (hasDomain && Boolean.TRUE.equals(request.getCheckDeepLinks())) {
             domainProber.probeDeepLinkWellKnown(
                     request.getDeveloperDomain(), request.getPlatform(), request.getAppIdentifier(), probeResult);
+        }
+        if (hasLandingUrl) {
+            domainProber.probeAdLandingPage(request.getAdLandingPageUrl(), probeResult);
+        }
+        if (hasSupportUrl) {
+            domainProber.probeSupportUrl(request.getSupportUrl(), probeResult);
         }
         return probeResult;
     }

@@ -18,6 +18,7 @@ public class RuleEngineSnapshot {
     private final List<RuleCategoryModel> categories;
     private final List<RuleDefinitionModel> rules;
     private final Map<Long, Map<String, RuleI18nModel>> i18nByRuleId;
+    private final List<TrademarkCatalogModel> trademarks;
 
     public RuleEngineSnapshot(
             String releaseVersion,
@@ -26,7 +27,8 @@ public class RuleEngineSnapshot {
             Map<String, SdkCatalogModel> sdkByCode,
             List<RuleDefinitionModel> rules,
             Map<Long, Map<String, RuleI18nModel>> i18nByRuleId) {
-        this(releaseVersion, loadedAt, sdks, sdkByCode, Collections.emptyList(), rules, i18nByRuleId);
+        this(releaseVersion, loadedAt, sdks, sdkByCode, Collections.emptyList(), rules, i18nByRuleId,
+                Collections.emptyList());
     }
 
     public RuleEngineSnapshot(
@@ -37,6 +39,18 @@ public class RuleEngineSnapshot {
             List<RuleCategoryModel> categories,
             List<RuleDefinitionModel> rules,
             Map<Long, Map<String, RuleI18nModel>> i18nByRuleId) {
+        this(releaseVersion, loadedAt, sdks, sdkByCode, categories, rules, i18nByRuleId, Collections.emptyList());
+    }
+
+    public RuleEngineSnapshot(
+            String releaseVersion,
+            Instant loadedAt,
+            List<SdkCatalogModel> sdks,
+            Map<String, SdkCatalogModel> sdkByCode,
+            List<RuleCategoryModel> categories,
+            List<RuleDefinitionModel> rules,
+            Map<Long, Map<String, RuleI18nModel>> i18nByRuleId,
+            List<TrademarkCatalogModel> trademarks) {
         this.releaseVersion = releaseVersion;
         this.loadedAt = loadedAt;
         this.sdks = Collections.unmodifiableList(sdks);
@@ -44,6 +58,7 @@ public class RuleEngineSnapshot {
         this.categories = Collections.unmodifiableList(categories);
         this.rules = Collections.unmodifiableList(rules);
         this.i18nByRuleId = Collections.unmodifiableMap(i18nByRuleId);
+        this.trademarks = Collections.unmodifiableList(trademarks);
     }
 
     /** 按请求语言解析规则文案，缺失时自动回退至英文默认文案。 */

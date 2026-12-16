@@ -16,10 +16,12 @@ import org.etd.compliance.engine.controller.vo.EngineStatusVO;
 import org.etd.compliance.engine.controller.vo.PolicySourceCheckResultVO;
 import org.etd.compliance.engine.controller.vo.RuleCatalogVO;
 import org.etd.compliance.engine.controller.vo.ScanReportVO;
+import org.etd.compliance.engine.controller.vo.TrademarkSyncResultVO;
 import org.etd.compliance.engine.core.DomainComplianceProber;
 import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
 import org.etd.compliance.engine.entity.CompliancePolicySourceEntity;
 import org.etd.compliance.engine.entity.ComplianceScanHistoryEntity;
+import org.etd.compliance.engine.entity.ComplianceTrademarkCatalogEntity;
 import org.etd.compliance.engine.entity.ComplianceUnknownSdkStatEntity;
 import org.etd.compliance.engine.mapper.ComplianceUnknownSdkStatMapper;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
@@ -29,6 +31,7 @@ import org.etd.compliance.engine.model.SdkCatalogModel;
 import org.etd.compliance.engine.service.ComplianceCatalogService;
 import org.etd.compliance.engine.service.ComplianceScanService;
 import org.etd.compliance.engine.service.PolicySourceMonitorService;
+import org.etd.compliance.engine.service.TrademarkCatalogSyncService;
 import org.etd.framework.common.core.model.ResultModel;
 import org.etd.framework.starter.log.annotation.AutoLog;
 import org.springframework.validation.annotation.Validated;
@@ -54,6 +57,7 @@ public class ComplianceEngineController {
     private final RuleEngineSnapshotManager snapshotManager;
     private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
     private final PolicySourceMonitorService policySourceMonitorService;
+    private final TrademarkCatalogSyncService trademarkCatalogSyncService;
 
     /** 执行一次完整合规预检扫描并返回 4 支柱诊断报告与交付物。 */
     @AutoLog("执行合规预检扫描")
@@ -141,6 +145,14 @@ public class ComplianceEngineController {
         return ResultModel.success(history);
     }
 
+    /** 账号级存量应用连坐风险巡检：筛出长期未复扫或存在阻断风险的存量应用。 */
+    @GetMapping("/scans/stale-apps")
+    public ResultModel<List<ComplianceScanHistoryEntity>> listStalePortfolioApps(
+            @RequestParam(defaultValue = "90") int staleDays) {
+        List<ComplianceScanHistoryEntity> riskyApps = scanService.listStalePortfolioApps(staleDays);
+        return ResultModel.success(riskyApps);
+    }
+
     /** 查询全部官方政策监控源状态。 */
     @GetMapping("/policy-sources")
     public ResultModel<List<CompliancePolicySourceEntity>> listPolicySources() {
@@ -156,12 +168,31 @@ public class ComplianceEngineController {
         return ResultModel.success(results);
     }
 
+    /** 查询数据库中的第三方品牌与商标风控目录（支持按分类或数据源过滤）。 */
+    @GetMapping("/trademarks")
+    public ResultModel<List<ComplianceTrademarkCatalogEntity>> listTrademarks(
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String sourceCode) {
+        List<ComplianceTrademarkCatalogEntity> list =
+                trademarkCatalogSyncService.listTrademarks(category, sourceCode);
+        return ResultModel.success(list);
+    }
+
+    /** 触发从 Simple Icons 开源数据源同步品牌词库至数据库并热刷新引擎快照。 */
+    @AutoLog("同步开源商标词库")
+    @PostMapping("/trademarks/sync/simple-icons")
+    public ResultModel<TrademarkSyncResultVO> syncSimpleIconsTrademarks() {
+        TrademarkSyncResultVO result = trademarkCatalogSyncService.syncFromSimpleIcons();
+        return ResultModel.success(result);
+    }
+
     private EngineStatusVO toStatusVO(RuleEngineSnapshot snapshot) {
         EngineStatusVO vo = new EngineStatusVO();
         vo.setReleaseVersion(snapshot.getReleaseVersion());
         vo.setLoadedAt(snapshot.getLoadedAt());
         vo.setSdkCount(snapshot.getSdks().size());
         vo.setRuleCount(snapshot.getRules().size());
+        vo.setTrademarkCount(snapshot.getTrademarks().size());
         return vo;
     }
 

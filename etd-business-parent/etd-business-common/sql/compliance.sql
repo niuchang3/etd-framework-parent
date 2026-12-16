@@ -394,4 +394,65 @@ create index if not exists idx_compliance_scan_history_app_time
     on compliance_scan_history (app_identifier, scanned_at desc)
     where del_flag = 0;
 
+/*==============================================================*/
+/* table: compliance_trademark_catalog                          */
+/*==============================================================*/
+create table if not exists compliance_trademark_catalog
+(
+    id             bigint                      not null,
+    create_time    timestamp(6) with time zone not null default current_timestamp,
+    create_by      bigint,
+    update_time    timestamp(6) with time zone not null default current_timestamp,
+    update_by      bigint,
+    data_status    smallint                    not null default 1,
+    del_flag       smallint                    not null default 0,
+    version        integer                     not null default 0,
+
+    brand_code     varchar(64)                 not null,
+    brand_name     varchar(128)                not null,
+    brand_category varchar(32)                 not null,
+    aliases_json   jsonb                       not null default '[]'::jsonb,
+    owner_entity   varchar(128),
+    risk_level     varchar(16)                 not null default 'HIGH',
+    match_scope    varchar(16)                 not null default 'ALL',
+    source_code    varchar(64)                 not null,
+    source_url     varchar(512),
+    verified_at    timestamp(6) with time zone,
+    sort           integer                     not null default 100,
+    primary key (id)
+);
+
+comment on table compliance_trademark_catalog is '第三方品牌与商标冒充风控目录表（支持 Simple Icons / Wikidata / USPTO / EUIPO 同步）';
+comment on column compliance_trademark_catalog.id is '主键ID';
+comment on column compliance_trademark_catalog.create_time is '创建时间';
+comment on column compliance_trademark_catalog.create_by is '创建人';
+comment on column compliance_trademark_catalog.update_time is '修改时间';
+comment on column compliance_trademark_catalog.update_by is '修改人';
+comment on column compliance_trademark_catalog.data_status is '数据状态：1启用，0停用';
+comment on column compliance_trademark_catalog.del_flag is '逻辑删除标识：0未删除，1已删除';
+comment on column compliance_trademark_catalog.version is '乐观锁版本号';
+comment on column compliance_trademark_catalog.brand_code is '品牌唯一编码，如 samsung_one_ui';
+comment on column compliance_trademark_catalog.brand_name is '品牌标准名称，如 One UI';
+comment on column compliance_trademark_catalog.brand_category is '品牌分类：OS_UI/DEVICE_OEM/SOCIAL_PLATFORM/AI_SERVICE/MEDIA_GAME/FINANCE_PAYMENT/CLOUD_DEV';
+comment on column compliance_trademark_catalog.aliases_json is '同义词与常见变体数组JSON，如 ["OneUI","Samsung One UI"]';
+comment on column compliance_trademark_catalog.owner_entity is '商标权利人主体名称';
+comment on column compliance_trademark_catalog.risk_level is '冒充风险等级：HIGH/MEDIUM';
+comment on column compliance_trademark_catalog.match_scope is '匹配范围：TITLE_ONLY（仅标题/应用名/包名）或 ALL（标题+包名+详情页）';
+comment on column compliance_trademark_catalog.source_code is '数据源编码，关联 compliance_policy_source.source_code';
+comment on column compliance_trademark_catalog.source_url is '原始数据源或品牌商标规范链接';
+comment on column compliance_trademark_catalog.verified_at is '最近一次核验或同步时间';
+comment on column compliance_trademark_catalog.sort is '排序号，越小越靠前';
+
+create unique index if not exists uk_compliance_trademark_code
+    on compliance_trademark_catalog (brand_code)
+    where del_flag = 0;
+
+create index if not exists idx_compliance_trademark_category
+    on compliance_trademark_catalog (brand_category)
+    where del_flag = 0;
+
+create index if not exists idx_compliance_trademark_source
+    on compliance_trademark_catalog (source_code)
+    where del_flag = 0;
+
 commit;

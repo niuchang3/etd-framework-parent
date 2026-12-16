@@ -153,6 +153,16 @@ public class DomainComplianceProber {
     /** 探测隐私政策页面 URL 是否采用 HTTPS 且公网可达，并核对正文是否披露了包内高敏第三方 SDK。 */
     public void probePrivacyPolicyUrl(
             String rawUrl, List<DetectedSdkVO> detectedSdks, AppAdsTxtProbeVO target) {
+        probePrivacyPolicyUrl(rawUrl, detectedSdks, null, null, target);
+    }
+
+    /** 探测隐私政策页面 URL，核对第三方 SDK 披露及 DDA 11.4 开发者主体/邮箱一致性。 */
+    public void probePrivacyPolicyUrl(
+            String rawUrl,
+            List<DetectedSdkVO> detectedSdks,
+            String developerEntityName,
+            String developerContactEmail,
+            AppAdsTxtProbeVO target) {
         if (rawUrl == null || rawUrl.isBlank() || target == null) {
             return;
         }
@@ -179,11 +189,182 @@ public class DomainComplianceProber {
         target.setPrivacyPolicyReachable(reachable);
         if (fetch.error != null) {
             target.setPrivacyPolicyError(fetch.error);
-        } else if (!reachable) {
-            target.setPrivacyPolicyError("HTTP " + fetch.statusCode);
-        } else if (fetch.body != null && detectedSdks != null && !detectedSdks.isEmpty()) {
-            target.setPrivacyPolicyMissingSdkMentions(findUndisclosedSdksInPolicy(fetch.body, detectedSdks));
+            return;
         }
+        if (!reachable) {
+            target.setPrivacyPolicyError("HTTP " + fetch.statusCode);
+            return;
+        }
+        if (fetch.body != null) {
+            applyPrivacyPolicyContentChecks(
+                    fetch.body, detectedSdks, developerEntityName, developerContactEmail, target);
+        }
+    }
+
+    private void applyPrivacyPolicyContentChecks(
+            String htmlBody,
+            List<DetectedSdkVO> detectedSdks,
+            String developerEntityName,
+            String developerContactEmail,
+            AppAdsTxtProbeVO target) {
+        if (detectedSdks != null && !detectedSdks.isEmpty()) {
+            List<String> missingSdks = findUndisclosedSdksInPolicy(htmlBody, detectedSdks);
+            target.setPrivacyPolicyMissingSdkMentions(missingSdks);
+        }
+        List<String> missingEntity = findMissingEntityInfoInPolicy(
+                htmlBody, developerEntityName, developerContactEmail);
+        target.setPrivacyPolicyMissingEntityInfo(missingEntity);
+    }
+
+    List<String> findMissingEntityInfoInPolicy(
+            String htmlBody, String developerEntityName, String developerContactEmail) {
+        if (htmlBody == null || htmlBody.isBlank()) {
+            return Collections.emptyList();
+        }
+        boolean hasEntity = developerEntityName != null && !developerEntityName.isBlank();
+        boolean hasEmail = developerContactEmail != null && !developerContactEmail.isBlank();
+        if (!hasEntity && !hasEmail) {
+            return Collections.emptyList();
+        }
+        String plainText = extractPlainText(htmlBody);
+        if (isLikelySpaShellOrBlocked(htmlBody, plainText)) {
+            return Collections.emptyList();
+        }
+        String plainLower = plainText.toLowerCase(Locale.ROOT);
+        List<String> missing = new ArrayList<String>();
+        if (hasEntity && !plainLower.contains(developerEntityName.trim().toLowerCase(Locale.ROOT))) {
+            missing.add("entity:" + developerEntityName.trim());
+        }
+        if (hasEmail && !plainLower.contains(developerContactEmail.trim().toLowerCase(Locale.ROOT))) {
+            missing.add("email:" + developerContactEmail.trim());
+        }
+        return missing;
+    }
+
+    /** 探测广告投放落地页 URL：检测 HTTPS、HTTP 200、重定向跳数、跨主域跳转（Cloaking 风险）及必备条款。 */
+    public void probeAdLandingPage(String rawUrl, AppAdsTxtProbeVO target) {
+        if (rawUrl == null || rawUrl.isBlank() || target == null) {
+            return;
+        }
+        String trimmed = rawUrl.trim();
+        target.setAdLandingPageUrl(trimmed);
+        URI uri = parseSafeUri(trimmed);
+        if (uri == null || uri.getHost() == null) {
+            target.setAdLandingPageError("Invalid ad landing page URL format");
+            return;
+        }
+        boolean isHttps = "https".equalsIgnoreCase(uri.getScheme());
+        target.setAdLandingPageHttps(isHttps);
+        if (!isHttps) {
+            target.setAdLandingPageError("Ad landing page URL must use HTTPS");
+            return;
+        }
+        if (!isPublicHostSafe(uri.getHost())) {
+            target.setAdLandingPageError("Blocked non-public or unresolvable host (SSRF protection)");
+            return;
+        }
+        HttpFetchResult fetch = fetchText(trimmed, true);
+        applyLandingPageOutcome(uri.getHost(), fetch, target);
+    }
+
+    /** 探测 App Store 必填 Support URL（Guideline 1.5）是否使用 HTTPS 且返回 HTTP 200。 */
+    public void probeSupportUrl(String rawUrl, AppAdsTxtProbeVO target) {
+        if (rawUrl == null || rawUrl.isBlank() || target == null) {
+            return;
+        }
+        String trimmed = rawUrl.trim();
+        target.setSupportUrl(trimmed);
+        URI uri = parseSafeUri(trimmed);
+        if (uri == null || uri.getHost() == null) {
+            target.setSupportUrlError("Invalid support URL format");
+            return;
+        }
+        boolean isHttps = "https".equalsIgnoreCase(uri.getScheme());
+        target.setSupportUrlHttps(isHttps);
+        if (!isHttps) {
+            target.setSupportUrlError("Support URL must use HTTPS");
+            return;
+        }
+        if (!isPublicHostSafe(uri.getHost())) {
+            target.setSupportUrlError("Blocked non-public or unresolvable host (SSRF protection)");
+            return;
+        }
+        HttpFetchResult fetch = fetchText(trimmed, true);
+        target.setSupportUrlHttpStatus(fetch.statusCode);
+        boolean reachable = fetch.statusCode == 200;
+        target.setSupportUrlReachable(reachable);
+        if (fetch.error != null) {
+            target.setSupportUrlError(fetch.error);
+        } else if (!reachable) {
+            target.setSupportUrlError("HTTP " + fetch.statusCode);
+        }
+    }
+
+    private void applyLandingPageOutcome(
+            String initialHost, HttpFetchResult fetch, AppAdsTxtProbeVO target) {
+        target.setAdLandingPageHttpStatus(fetch.statusCode);
+        target.setAdLandingPageRedirectCount(fetch.redirectCount);
+        target.setAdLandingPageFinalUrl(fetch.finalUrl);
+        target.setAdLandingPageCrossDomainRedirect(isCrossRootDomainRedirect(initialHost, fetch.finalUrl));
+        boolean reachable = fetch.statusCode == 200;
+        target.setAdLandingPageReachable(reachable);
+        if (fetch.error != null) {
+            target.setAdLandingPageError(fetch.error);
+            return;
+        }
+        if (!reachable) {
+            target.setAdLandingPageError("HTTP " + fetch.statusCode);
+            return;
+        }
+        if (fetch.body != null) {
+            List<String> missingElements = findMissingLandingPageElements(fetch.body);
+            target.setAdLandingPageMissingElements(missingElements);
+        }
+    }
+
+    boolean isCrossRootDomainRedirect(String initialHost, String finalUrl) {
+        if (initialHost == null || finalUrl == null || finalUrl.isBlank()) {
+            return false;
+        }
+        URI finalUri = parseSafeUri(finalUrl);
+        if (finalUri == null || finalUri.getHost() == null) {
+            return false;
+        }
+        String startRoot = resolveRegistrableRoot(initialHost.toLowerCase(Locale.ROOT));
+        String endRoot = resolveRegistrableRoot(finalUri.getHost().toLowerCase(Locale.ROOT));
+        return !startRoot.equals(endRoot);
+    }
+
+    private String resolveRegistrableRoot(String host) {
+        String fallback = resolveFallbackRootDomain(host);
+        return fallback != null ? fallback : host;
+    }
+
+    List<String> findMissingLandingPageElements(String htmlBody) {
+        if (htmlBody == null || htmlBody.isBlank()) {
+            return Collections.emptyList();
+        }
+        String plainText = extractPlainText(htmlBody);
+        if (isLikelySpaShellOrBlocked(htmlBody, plainText)) {
+            return Collections.emptyList();
+        }
+        String lower = plainText.toLowerCase(Locale.ROOT);
+        List<String> missing = new ArrayList<String>();
+        boolean hasPrivacy = lower.contains("privacy") || lower.contains("隐私");
+        if (!hasPrivacy) {
+            missing.add("privacy_policy");
+        }
+        boolean hasContact = lower.contains("contact") || lower.contains("support")
+                || lower.contains("email") || lower.contains("@") || lower.contains("联系");
+        if (!hasContact) {
+            missing.add("contact_info");
+        }
+        return missing;
+    }
+
+    private String extractPlainText(String htmlBody) {
+        String withoutScripts = htmlBody.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ");
+        return withoutScripts.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
     }
 
     private static final int SPA_SHELL_TEXT_THRESHOLD = 200;
@@ -218,8 +399,7 @@ public class DomainComplianceProber {
     }
 
     private List<String> findUndisclosedSdksInPolicy(String htmlBody, List<DetectedSdkVO> detectedSdks) {
-        String withoutScripts = htmlBody.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ");
-        String plainText = withoutScripts.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        String plainText = extractPlainText(htmlBody);
         if (isLikelySpaShellOrBlocked(htmlBody, plainText)) {
             log.debug("Skip privacy policy SDK keyword match for likely SPA/JS-rendered shell (textLen={})",
                     plainText.length());
@@ -362,10 +542,11 @@ public class DomainComplianceProber {
                 URI uri = URI.create(currentUrl);
                 String scheme = uri.getScheme();
                 if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
-                    return new HttpFetchResult(0, null, "Unsupported redirect scheme");
+                    return new HttpFetchResult(0, null, "Unsupported redirect scheme", hop, currentUrl);
                 }
                 if (hop > 0 && (uri.getHost() == null || !isPublicHostSafe(uri.getHost()))) {
-                    return new HttpFetchResult(0, null, "Blocked non-public redirect host (SSRF protection)");
+                    return new HttpFetchResult(
+                            0, null, "Blocked non-public redirect host (SSRF protection)", hop, currentUrl);
                 }
                 conn = (HttpURLConnection) uri.toURL().openConnection();
                 conn.setRequestMethod("GET");
@@ -377,26 +558,27 @@ public class DomainComplianceProber {
                 if (followRedirects && isRedirectStatus(status)) {
                     String location = conn.getHeaderField("Location");
                     if (location == null || location.isBlank()) {
-                        return new HttpFetchResult(status, null, "Redirect missing Location header");
+                        return new HttpFetchResult(
+                                status, null, "Redirect missing Location header", hop, currentUrl);
                     }
                     currentUrl = uri.resolve(location.trim()).toString();
                     continue;
                 }
                 if (status != 200) {
-                    return new HttpFetchResult(status, null, null);
+                    return new HttpFetchResult(status, null, null, hop, currentUrl);
                 }
                 String body = readBoundedBody(conn.getInputStream());
-                return new HttpFetchResult(status, body, null);
+                return new HttpFetchResult(status, body, null, hop, currentUrl);
             } catch (Exception ex) {
                 log.debug("Domain probe failed for {}: {}", currentUrl, ex.getMessage());
-                return new HttpFetchResult(0, null, ex.getMessage());
+                return new HttpFetchResult(0, null, ex.getMessage(), hop, currentUrl);
             } finally {
                 if (conn != null) {
                     conn.disconnect();
                 }
             }
         }
-        return new HttpFetchResult(0, null, "Too many redirects");
+        return new HttpFetchResult(0, null, "Too many redirects", MAX_REDIRECTS + 1, currentUrl);
     }
 
     private boolean isRedirectStatus(int status) {
@@ -492,11 +674,15 @@ public class DomainComplianceProber {
         private final int statusCode;
         private final String body;
         private final String error;
+        private final int redirectCount;
+        private final String finalUrl;
 
-        private HttpFetchResult(int statusCode, String body, String error) {
+        private HttpFetchResult(int statusCode, String body, String error, int redirectCount, String finalUrl) {
             this.statusCode = statusCode;
             this.body = body;
             this.error = error;
+            this.redirectCount = redirectCount;
+            this.finalUrl = finalUrl;
         }
     }
 }

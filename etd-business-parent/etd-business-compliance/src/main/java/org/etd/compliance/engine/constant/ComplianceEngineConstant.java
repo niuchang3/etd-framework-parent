@@ -30,6 +30,7 @@ public final class ComplianceEngineConstant {
     public static final String CATEGORY_SOCIAL_LOGIN = "SOCIAL_LOGIN";
     public static final String CATEGORY_THIRD_PARTY_PAYMENT = "THIRD_PARTY_PAYMENT";
     public static final String CATEGORY_AI_PROVIDER = "AI_PROVIDER";
+    public static final String CATEGORY_PROHIBITED_PROXY_SDK = "PROHIBITED_PROXY_SDK";
 
     public static final String EVAL_SDK_CONFLICT = "SDK_CONFLICT";
     public static final String EVAL_MISSING_ENTITLEMENT = "MISSING_ENTITLEMENT";
@@ -76,6 +77,17 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_MISSING_PURPOSE_STRING = "MISSING_PURPOSE_STRING";
     public static final String EVAL_PCI_DSS_TRANSPORT = "PCI_DSS_TRANSPORT";
     public static final String EVAL_BINARY_HYGIENE_CHECK = "BINARY_HYGIENE_CHECK";
+    public static final String EVAL_TRADEMARK_IMPERSONATION_CHECK = "TRADEMARK_IMPERSONATION_CHECK";
+    public static final String EVAL_METADATA_PROMOTIONAL_CHECK = "METADATA_PROMOTIONAL_CHECK";
+    public static final String EVAL_PRIVACY_ENTITY_CONSISTENCY = "PRIVACY_ENTITY_CONSISTENCY";
+    public static final String EVAL_AD_LANDING_PAGE_PROBE = "AD_LANDING_PAGE_PROBE";
+    public static final String EVAL_AD_COPY_POLICY_CHECK = "AD_COPY_POLICY_CHECK";
+    public static final String EVAL_SUPPORT_URL_PROBE = "SUPPORT_URL_PROBE";
+
+    public static final String TRADEMARK_SCOPE_TITLE_ONLY = "TITLE_ONLY";
+    public static final String TRADEMARK_SCOPE_ALL = "ALL";
+    public static final String SOURCE_CODE_SIMPLE_ICONS = "simple_icons_catalog";
+    public static final String SOURCE_CODE_WIKIDATA_OS_UI = "wikidata_os_ui_brands";
 
     public static final String CHECK_STATUS_FAILED = "FAILED";
     public static final String CHECK_STATUS_PASSED = "PASSED";

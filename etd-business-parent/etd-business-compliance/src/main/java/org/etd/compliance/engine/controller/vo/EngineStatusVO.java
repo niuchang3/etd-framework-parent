@@ -11,4 +11,5 @@ public class EngineStatusVO {
     private Instant loadedAt;
     private int sdkCount;
     private int ruleCount;
+    private int trademarkCount;
 }
