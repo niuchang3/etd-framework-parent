@@ -28,6 +28,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- Spring Boot BOM 未管理 jsoup。巡检需要按 DOM 分离正文和导航，不能通过正则删除 HTML 标签。 -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>1.23.2</version>
+        </dependency>
         <dependency>
             <groupId>org.etd.framework.business</groupId>
             <artifactId>etd-business-common</artifactId>

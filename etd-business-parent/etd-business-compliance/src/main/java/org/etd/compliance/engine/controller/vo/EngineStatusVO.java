@@ -8,6 +8,10 @@ import lombok.Data;
 public class EngineStatusVO {
 
     private String releaseVersion;
+    /** 与本次加载的完整规则内容对应的 SHA-256 摘要。 */
+    private String snapshotHash;
+    /** 实际运行本次规则的执行器版本。 */
+    private String executorVersion;
     private Instant loadedAt;
     private int sdkCount;
     private int ruleCount;

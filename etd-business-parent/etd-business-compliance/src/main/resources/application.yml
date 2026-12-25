@@ -6,6 +6,7 @@ logging:
   level:
     root: INFO # 默认根日志级别。
     org.etd.compliance.engine.mapper: DEBUG # 输出合规规则与SDK目录的SQL。
+    org.etd.compliance.engine.mapper.PolicyObservationMapper: INFO # 禁止调试参数日志输出巡检正文和人工复核依据。
 
 spring:
   profiles:

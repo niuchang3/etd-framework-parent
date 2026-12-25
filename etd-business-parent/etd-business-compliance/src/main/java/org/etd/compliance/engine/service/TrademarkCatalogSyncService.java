@@ -10,11 +10,9 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -25,7 +23,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.etd.compliance.engine.config.ComplianceProbeProperties;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.vo.TrademarkSyncResultVO;
-import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
 import org.etd.compliance.engine.entity.CompliancePolicySourceEntity;
 import org.etd.compliance.engine.entity.ComplianceTrademarkCatalogEntity;
 import org.etd.compliance.engine.mapper.CompliancePolicySourceMapper;
@@ -60,7 +57,6 @@ public class TrademarkCatalogSyncService {
 
     private final CompliancePolicySourceMapper policySourceMapper;
     private final ComplianceTrademarkCatalogMapper trademarkMapper;
-    private final RuleEngineSnapshotManager snapshotManager;
     private final ComplianceProbeProperties probeProperties;
     private final ObjectMapper objectMapper;
 
@@ -79,7 +75,7 @@ public class TrademarkCatalogSyncService {
         return trademarkMapper.selectList(query);
     }
 
-    /** 根据 compliance_policy_source 中的 simple_icons_catalog 地址同步海外品牌词库并刷新引擎快照。 */
+    /** 根据 compliance_policy_source 中的 simple_icons_catalog 地址同步海外品牌词库至待发布工作目录。 */
     public TrademarkSyncResultVO syncFromSimpleIcons() {
         Instant now = Instant.now();
         TrademarkSyncResultVO result = initResult(ComplianceEngineConstant.SOURCE_CODE_SIMPLE_ICONS, now);
@@ -91,11 +87,10 @@ public class TrademarkCatalogSyncService {
         result.setSourceUrl(source.getSourceUrl());
         String rawJson = fetchPublicJson(source.getSourceUrl(), result);
         if (rawJson == null) {
-            updatePolicySourceCheckTime(source, null, now);
             return result;
         }
-        applySimpleIconsJson(rawJson, source, result, now);
-        snapshotManager.reload();
+        applySimpleIconsJson(rawJson, result, now);
+        // 同步仅修改工作目录，须封存并发布新版本后才参与扫描。
         return result;
     }
 
@@ -121,7 +116,6 @@ public class TrademarkCatalogSyncService {
 
     private void applySimpleIconsJson(
             String rawJson,
-            CompliancePolicySourceEntity source,
             TrademarkSyncResultVO result,
             Instant now) {
         List<ComplianceTrademarkCatalogEntity> candidates = parseSimpleIconsJson(rawJson, now);
@@ -148,7 +142,6 @@ public class TrademarkCatalogSyncService {
         result.setInsertedCount(inserted);
         result.setUpdatedCount(updated);
         result.setSkippedCount(skipped);
-        updatePolicySourceCheckTime(source, sha256Hex(rawJson), now);
     }
 
     private void mergeSyncedFields(
@@ -270,16 +263,6 @@ public class TrademarkCatalogSyncService {
         return policySourceMapper.selectOne(query);
     }
 
-    private void updatePolicySourceCheckTime(
-            CompliancePolicySourceEntity source, String newHash, Instant checkedAt) {
-        source.setLastCheckedAt(checkedAt);
-        if (newHash != null && !newHash.equals(source.getLastContentHash())) {
-            source.setLastContentHash(newHash);
-            source.setLastChangedAt(checkedAt);
-        }
-        policySourceMapper.updateById(source);
-    }
-
     private TrademarkSyncResultVO initResult(String sourceCode, Instant syncedAt) {
         TrademarkSyncResultVO result = new TrademarkSyncResultVO();
         result.setSourceCode(sourceCode);
@@ -383,15 +366,5 @@ public class TrademarkCatalogSyncService {
             total += toWrite;
         }
         return output.toString(StandardCharsets.UTF_8);
-    }
-
-    private String sha256Hex(String content) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(content.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (Exception ex) {
-            return "";
-        }
     }
 }

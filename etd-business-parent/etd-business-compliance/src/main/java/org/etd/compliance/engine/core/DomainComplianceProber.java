@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.etd.compliance.engine.config.ComplianceProbeProperties;
+import org.etd.compliance.engine.constant.SdkCatalogCode;
 import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
 import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
 import org.springframework.stereotype.Component;
@@ -207,6 +208,10 @@ public class DomainComplianceProber {
             String developerEntityName,
             String developerContactEmail,
             AppAdsTxtProbeVO target) {
+        if (!hasReadableText(htmlBody)) {
+            return;
+        }
+        target.setPrivacyPolicyTextAvailable(true);
         if (detectedSdks != null && !detectedSdks.isEmpty()) {
             List<String> missingSdks = findUndisclosedSdksInPolicy(htmlBody, detectedSdks);
             target.setPrivacyPolicyMissingSdkMentions(missingSdks);
@@ -316,7 +321,8 @@ public class DomainComplianceProber {
             target.setAdLandingPageError("HTTP " + fetch.statusCode);
             return;
         }
-        if (fetch.body != null) {
+        if (hasReadableText(fetch.body)) {
+            target.setAdLandingPageTextAvailable(true);
             List<String> missingElements = findMissingLandingPageElements(fetch.body);
             target.setAdLandingPageMissingElements(missingElements);
         }
@@ -418,6 +424,14 @@ public class DomainComplianceProber {
         return missing;
     }
 
+    boolean hasReadableText(String html) {
+        if (html == null || html.isBlank()) {
+            return false;
+        }
+        String text = extractPlainText(html);
+        return !text.isBlank() && !isLikelySpaShellOrBlocked(html, text);
+    }
+
     private boolean isLikelySpaShellOrBlocked(String htmlBody, String plainText) {
         if (plainText.length() >= SPA_SHELL_TEXT_THRESHOLD) {
             return false;
@@ -431,7 +445,7 @@ public class DomainComplianceProber {
     }
 
     private boolean isExemptFromPolicyMention(String category) {
-        return "CMP".equalsIgnoreCase(category) || "OFFICIAL_IAP".equalsIgnoreCase(category);
+        return SdkCatalogCode.APPLE_COMPONENT.equals(category) || "CMP".equalsIgnoreCase(category) || "OFFICIAL_IAP".equalsIgnoreCase(category);
     }
 
     private boolean isSdkMentionedInPolicy(String plainLower, DetectedSdkVO sdk) {
@@ -473,6 +487,7 @@ public class DomainComplianceProber {
         }
         HttpFetchResult fetch = fetchText(wellKnownUrl, false);
         boolean ok = fetch.statusCode == 200 && fetch.body != null && !fetch.body.isBlank();
+        target.setDeepLinkHttpStatus(fetch.statusCode);
         target.setDeepLinkReachable(ok);
         if (!ok) {
             target.setDeepLinkError(fetch.error != null ? fetch.error : "HTTP " + fetch.statusCode);

@@ -2,6 +2,8 @@ package org.etd.compliance.engine.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.etd.compliance.engine.constant.CheckStatus;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
 import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
@@ -20,16 +23,27 @@ import org.etd.compliance.engine.controller.vo.ArtifactsBundleVO;
 import org.etd.compliance.engine.controller.vo.ComplianceFindingVO;
 import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
 import org.etd.compliance.engine.controller.vo.ScanReportVO;
+import org.etd.compliance.engine.controller.vo.StoreApiProbeVO;
+import org.etd.compliance.engine.converter.ScanHistoryConverter;
 import org.etd.compliance.engine.core.ArtifactGenerator;
 import org.etd.compliance.engine.core.ComplianceRuleEngine;
 import org.etd.compliance.engine.core.DomainComplianceProber;
+import org.etd.compliance.engine.core.EvidenceResolver;
+import org.etd.compliance.engine.core.OnlineEvidence;
 import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
+import org.etd.compliance.engine.core.ScanSummary;
 import org.etd.compliance.engine.core.SdkFingerprintMatcher;
+import org.etd.compliance.engine.core.StoreApiProbeService;
 import org.etd.compliance.engine.entity.ComplianceScanHistoryEntity;
 import org.etd.compliance.engine.entity.ComplianceUnknownSdkStatEntity;
 import org.etd.compliance.engine.mapper.ComplianceScanHistoryMapper;
 import org.etd.compliance.engine.mapper.ComplianceUnknownSdkStatMapper;
+import org.etd.compliance.engine.model.EvidenceIndex;
+import org.etd.compliance.engine.model.HistoricalCheck;
+import org.etd.compliance.engine.model.PolicyRecheck;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
+import org.etd.compliance.engine.model.ScanFacts;
+import org.etd.framework.common.core.exception.ApiRuntimeException;
 import org.springframework.stereotype.Service;
 
 /** 合规扫描核心编排服务：串联指纹识别、在线探测、规则评估、交付物合成、历史落库与未知 SDK 统计。 */
@@ -37,10 +51,13 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class ComplianceScanService {
+    /** 复查清单每批读取的构建数。 */
+    private static final int RECHECK_PAGE_SIZE = 50;
 
     private final RuleEngineSnapshotManager snapshotManager;
     private final SdkFingerprintMatcher fingerprintMatcher;
     private final DomainComplianceProber domainProber;
+    private final StoreApiProbeService storeApiProbeService;
     private final ComplianceRuleEngine ruleEngine;
     private final ArtifactGenerator artifactGenerator;
     private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
@@ -48,21 +65,36 @@ public class ComplianceScanService {
     private final ObjectMapper objectMapper;
 
     /** 执行一次完整合规体检扫描。 */
-    public ScanReportVO scan(ScanRequestDTO request, String locale) {
+    public ScanReportVO scan(ScanRequestDTO input, String locale) {
+        // 入参解析、探测和计算可能跨过版本切换，整次调用只读取一次已发布引用。
         RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
+        ScanFacts request = EvidenceResolver.resolve(input);
         SdkFingerprintMatcher.MatchResult matchResult =
-                fingerprintMatcher.match(request.getPlatform(), request.getRawDependencies(), snapshot);
+                fingerprintMatcher.match(request, snapshot);
 
+        if (!matchResult.getAmbiguousDependencies().isEmpty()) {
+            request.getEvidence().markAmbiguousDependencies();
+        }
         recordUnknownSdksSafely(request.getPlatform(), matchResult.getUnknownDependencies());
 
+        StoreApiProbeVO storeApiProbe = storeApiProbeService.probeIfConfigured(input);
         AppAdsTxtProbeVO probeResult = executeProbeIfNeeded(request, matchResult.getDetectedSdks());
+        EvidenceIndex index = request.getEvidence();
+        OnlineEvidence online = new OnlineEvidence(index, input.getBuildIdentifier(), input.getAppVersion());
+        online.addProbes(probeResult, storeApiProbe);
         ComplianceRuleEngine.EvaluationResult evalResult = ruleEngine.evaluate(
-                request, matchResult.getDetectedSdks(), probeResult, snapshot, locale);
+                request, matchResult.getDetectedSdks(), probeResult, storeApiProbe, snapshot, locale);
         ArtifactsBundleVO artifacts = artifactGenerator.generate(
                 request, matchResult.getDetectedSdks(), snapshot);
 
-        ScanReportVO report = buildReport(request, locale, snapshot, matchResult, probeResult, evalResult, artifacts);
-        recordScanHistorySafely(request, report);
+        ScanReportVO report = buildReport(
+                request, locale, snapshot, matchResult, probeResult, storeApiProbe, evalResult, artifacts);
+        report.setBuildIdentifier(input.getBuildIdentifier());
+        report.setEvidenceProtocolVersion(input.getEvidenceProtocolVersion());
+        report.setEvidenceStates(index.getStates());
+        report.setEvidence(index.getReportEvidence());
+        ScanSummary.summarize(report, snapshot, matchResult);
+        recordScanHistory(request, report);
         return report;
     }
 
@@ -107,34 +139,73 @@ public class ComplianceScanService {
         return riskyApps;
     }
 
-    private void recordScanHistorySafely(ScanRequestDTO request, ScanReportVO report) {
+    /** 只持久化脱敏摘要和证据编码，写入失败时不能把无历史依据的报告当成成功返回。 */
+    private void recordScanHistory(ScanFacts request, ScanReportVO report) {
         try {
-            ComplianceScanHistoryEntity history = new ComplianceScanHistoryEntity();
-            history.setPlatform(report.getPlatform());
-            history.setAppIdentifier(report.getAppIdentifier());
-            history.setAppVersion(report.getAppVersion());
-            history.setReleaseVersion(report.getReleaseVersion());
-            history.setBlockerCount(report.getBlockerCount());
-            history.setWarningCount(report.getWarningCount());
-            history.setInfoCount(report.getInfoCount());
-            history.setPassedRuleCount(report.getPassedRuleCount());
-            history.setDetectedSdkCount(report.getDetectedSdks() == null ? 0 : report.getDetectedSdks().size());
-            int score = Math.max(0, 100 - report.getBlockerCount() * 15 - report.getWarningCount() * 5);
-            history.setComplianceScore(score);
+            ComplianceScanHistoryEntity history = ScanHistoryConverter.INSTANCE.toHistory(report);
+            Map<String, Object> evidence = request.getEvidence().getHistorySnapshot();
+            String evidenceJson = objectMapper.writeValueAsString(evidence);
+            history.setEvidenceJson(evidenceJson);
+            fillStatusCounts(report, history);
+            history.setDetectedSdkCount(report.getDetectedSdks().size());
             List<String> failedCodes = new ArrayList<String>();
-            for (ComplianceFindingVO finding : report.getFindings()) {
-                failedCodes.add(finding.getRuleCode());
+            Map<String, HistoricalCheck> statuses = new LinkedHashMap<>();
+            for (ComplianceFindingVO check : report.getChecks()) {
+                HistoricalCheck item = new HistoricalCheck(check.getStatus(), check.getEvidenceCodes());
+                statuses.put(check.getRuleCode(), item);
+                if (check.getStatus() == CheckStatus.FAILED) {
+                    failedCodes.add(check.getRuleCode());
+                }
             }
-            history.setFailedRuleCodesJson(objectMapper.writeValueAsString(failedCodes));
-            history.setTargetMarketsJson(objectMapper.writeValueAsString(request.getTargetMarkets()));
-            history.setScannedAt(report.getScannedAt());
-            scanHistoryMapper.insert(history);
-        } catch (Exception ex) {
-            log.debug("Skip scan history persistence for {}: {}", report.getAppIdentifier(), ex.getMessage());
+            String statusesJson = objectMapper.writeValueAsString(statuses);
+            history.setCheckStatusesJson(statusesJson);
+            String codesJson = objectMapper.writeValueAsString(failedCodes);
+            String marketsJson = objectMapper.writeValueAsString(request.getTargetMarkets());
+            history.setFailedRuleCodesJson(codesJson);
+            history.setTargetMarketsJson(marketsJson);
+            if (scanHistoryMapper.insert(history) != 1) {
+                throw new ApiRuntimeException("扫描历史保存失败");
+            }
+        } catch (JsonProcessingException ex) {
+            throw new ApiRuntimeException("扫描历史序列化失败");
         }
     }
 
-    private AppAdsTxtProbeVO executeProbeIfNeeded(ScanRequestDTO request, List<DetectedSdkVO> detectedSdks) {
+    /** 按变化编号和历史游标查询结案后的复查候选，不将旧结论自动升级为风险。 */
+    public List<PolicyRecheck> listPolicyRechecks(Long changeId, Long before) {
+        return scanHistoryMapper.selectRecheckList(changeId, before, RECHECK_PAGE_SIZE);
+    }
+
+    /** 按扫描记录、发布版本和快照摘要同时定位，仅读取当时的逐条结论。 */
+    public Map<String, HistoricalCheck> readStatuses(Long id, String version, String hash) {
+        LambdaQueryWrapper<ComplianceScanHistoryEntity> query = new LambdaQueryWrapper<>();
+        query.select(ComplianceScanHistoryEntity::getCheckStatusesJson);
+        query.eq(ComplianceScanHistoryEntity::getId, id);
+        query.eq(ComplianceScanHistoryEntity::getReleaseVersion, version);
+        query.eq(ComplianceScanHistoryEntity::getSnapshotHash, hash);
+        ComplianceScanHistoryEntity history = scanHistoryMapper.selectOne(query);
+        if (history == null || history.getCheckStatusesJson() == null) {
+            throw new ApiRuntimeException("未找到对应的历史结论");
+        }
+        try {
+            TypeReference<Map<String, HistoricalCheck>> type = new TypeReference<>() { };
+            return objectMapper.readValue(history.getCheckStatusesJson(), type);
+        } catch (JsonProcessingException ex) {
+            throw new ApiRuntimeException("历史结论内容无效");
+        }
+    }
+
+    private void fillStatusCounts(ScanReportVO report, ComplianceScanHistoryEntity history) {
+        Map<CheckStatus, Integer> counts = report.getStatusCounts();
+        history.setPassedRuleCount(counts.get(CheckStatus.PASSED));
+        history.setUnknownRuleCount(counts.get(CheckStatus.UNKNOWN));
+        history.setNotApplicableRuleCount(counts.get(CheckStatus.NOT_APPLICABLE));
+        history.setManualReviewRuleCount(counts.get(CheckStatus.MANUAL_REVIEW));
+        history.setErrorRuleCount(counts.get(CheckStatus.ERROR));
+        history.setFailedRuleCount(counts.get(CheckStatus.FAILED));
+    }
+
+    private AppAdsTxtProbeVO executeProbeIfNeeded(ScanFacts request, List<DetectedSdkVO> detectedSdks) {
         if (Boolean.TRUE.equals(request.getSkipDomainProbe())) {
             return null;
         }
@@ -200,43 +271,30 @@ public class ComplianceScanService {
     }
 
     private ScanReportVO buildReport(
-            ScanRequestDTO request,
+            ScanFacts request,
             String locale,
             RuleEngineSnapshot snapshot,
             SdkFingerprintMatcher.MatchResult matchResult,
             AppAdsTxtProbeVO probeResult,
+            StoreApiProbeVO storeApiProbe,
             ComplianceRuleEngine.EvaluationResult evalResult,
             ArtifactsBundleVO artifacts) {
-        int blockers = 0;
-        int warnings = 0;
-        int infos = 0;
-        for (ComplianceFindingVO finding : evalResult.getFindings()) {
-            if (ComplianceEngineConstant.SEVERITY_BLOCKER.equals(finding.getSeverity())) {
-                blockers++;
-            } else if (ComplianceEngineConstant.SEVERITY_WARNING.equals(finding.getSeverity())) {
-                warnings++;
-            } else {
-                infos++;
-            }
-        }
         ScanReportVO report = new ScanReportVO();
         report.setReleaseVersion(snapshot.getReleaseVersion());
+        report.setSnapshotHash(snapshot.getSnapshotHash());
+        report.setExecutorVersion(snapshot.getExecutorVersion());
         report.setPlatform(request.getPlatform());
         report.setAppIdentifier(request.getAppIdentifier());
         report.setAppVersion(request.getAppVersion());
         report.setLocale(locale);
         report.setScannedAt(Instant.now());
-        report.setBlockerCount(blockers);
-        report.setWarningCount(warnings);
-        report.setInfoCount(infos);
-        report.setPassedRuleCount(evalResult.getPassedChecks().size());
-        report.setSkippedRuleCount(evalResult.getSkippedChecks().size());
+        report.setStatusCounts(evalResult.getStatusCounts());
+        report.setChecks(evalResult.getChecks());
         report.setDetectedSdks(matchResult.getDetectedSdks());
+        report.setAmbiguousDependencies(matchResult.getAmbiguousDependencies());
         report.setUnknownDependencies(matchResult.getUnknownDependencies());
-        report.setFindings(evalResult.getFindings());
-        report.setPassedChecks(evalResult.getPassedChecks());
-        report.setSkippedChecks(evalResult.getSkippedChecks());
         report.setDomainProbe(probeResult);
+        report.setStoreApiProbe(storeApiProbe);
         report.setArtifacts(artifacts);
         return report;
     }

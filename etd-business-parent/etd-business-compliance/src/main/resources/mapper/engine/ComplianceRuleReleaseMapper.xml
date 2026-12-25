@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.etd.compliance.engine.mapper.ComplianceRuleReleaseMapper">
+    <sql id="releaseColumns">
+        id, release_version, release_status, change_summary, executor_version, snapshot_json,
+        snapshot_hash, verification_ref, scheduled_at, published_at, version
+    </sql>
+
+    <select id="capture" resultType="string">
+        select snapshot_json from compliance_release_candidate
+    </select>
+
+    <select id="selectActive" resultType="org.etd.compliance.engine.entity.ComplianceRuleReleaseEntity">
+        select <include refid="releaseColumns"/>
+        from compliance_rule_release
+        where release_status = 'PUBLISHED' and data_status = 1 and del_flag = 0
+    </select>
+
+    <select id="selectByVersion" resultType="org.etd.compliance.engine.entity.ComplianceRuleReleaseEntity">
+        select <include refid="releaseColumns"/>
+        from compliance_rule_release
+        where release_version = #{name} and data_status = 1 and del_flag = 0
+    </select>
+
+    <select id="existsVersion" resultType="boolean">
+        select exists (select 1 from compliance_rule_release_event where release_version = #{name})
+    </select>
+
+    <select id="lockReleaseIds" resultType="long" useCache="false" flushCache="true">
+        select id from compliance_rule_release order by id for update
+    </select>
+
+    <update id="updateLifecycle">
+        update compliance_rule_release
+        set release_status = #{releaseStatus}, verification_ref = #{verificationRef},
+            scheduled_at = #{scheduledAt}, published_at = #{publishedAt},
+            update_by = #{updateBy}, update_time = current_timestamp, version = version + 1
+        where id = #{id} and version = #{version} and data_status = 1 and del_flag = 0
+    </update>
+
+    <select id="selectEventList" resultType="org.etd.compliance.engine.model.ReleaseEvent">
+        select cast(id as varchar) as event_id, release_version, previous_status, release_status,
+               cast(operator_id as varchar) as operator_id, occurred_at
+        from compliance_rule_release_event
+        order by id desc limit 100
+    </select>
+</mapper>

@@ -9,11 +9,21 @@ public final class ComplianceEngineConstant {
     public static final String PLATFORM_ANDROID = "android";
     public static final String PLATFORM_BOTH = "both";
 
+    public static final String INPUT_MODE_BINARY = "binary";
+    public static final String INPUT_MODE_CONFIG = "config";
+
     public static final String MARKET_GLOBAL = "GLOBAL";
     public static final String LOCALE_DEFAULT = "en";
     public static final String LOCALE_ZH = "zh";
 
-    public static final String RELEASE_STATUS_PUBLISHED = "PUBLISHED";
+    /** 唯一接受的采集协议，与采集器自身版本分别记录。 */
+    public static final String EVIDENCE_PROTOCOL_VERSION = "1.1";
+
+    /** 执行器和证据契约版本，行为变更时与发布视图一起升级。 */
+    public static final String EXECUTOR_VERSION = "1.4.0";
+
+    /** 只校验当前工作目录，不对应任何已发布版本。 */
+    public static final String WORKING_VERSION = "WORKING";
 
     public static final String SEVERITY_BLOCKER = "BLOCKER";
     public static final String SEVERITY_WARNING = "WARNING";
@@ -83,15 +93,19 @@ public final class ComplianceEngineConstant {
     public static final String EVAL_AD_LANDING_PAGE_PROBE = "AD_LANDING_PAGE_PROBE";
     public static final String EVAL_AD_COPY_POLICY_CHECK = "AD_COPY_POLICY_CHECK";
     public static final String EVAL_SUPPORT_URL_PROBE = "SUPPORT_URL_PROBE";
+    public static final String EVAL_STORE_API_PROBE_CHECK = "STORE_API_PROBE_CHECK";
+
+    public static final String STORE_API_APPLE_PUBLIC = "APPLE_PUBLIC_LOOKUP";
+    public static final String STORE_API_APPLE_ASC = "APPLE_APP_STORE_CONNECT";
+    public static final String STORE_API_GOOGLE_PLAY = "GOOGLE_PLAY_API";
 
     public static final String TRADEMARK_SCOPE_TITLE_ONLY = "TITLE_ONLY";
     public static final String TRADEMARK_SCOPE_ALL = "ALL";
     public static final String SOURCE_CODE_SIMPLE_ICONS = "simple_icons_catalog";
     public static final String SOURCE_CODE_WIKIDATA_OS_UI = "wikidata_os_ui_brands";
 
-    public static final String CHECK_STATUS_FAILED = "FAILED";
-    public static final String CHECK_STATUS_PASSED = "PASSED";
-    public static final String CHECK_STATUS_SKIPPED = "SKIPPED";
+    public static final String CHECK_APPLE_IAP = "APPLE_UNSUBMITTED_IAP";
+    public static final String CHECK_GOOGLE_VITALS = "GOOGLE_VITALS_THRESHOLD";
 
     public static final String GOODS_DIGITAL = "DIGITAL_GOODS";
     public static final String GOODS_PHYSICAL = "PHYSICAL_GOODS";

@@ -12,6 +12,7 @@ etd:
     probe:
       connect-timeout-ms: ${COMPLIANCE_PROBE_CONNECT_TIMEOUT_MS:5000} # 在线探测连接超时时间（毫秒）。
       read-timeout-ms: ${COMPLIANCE_PROBE_READ_TIMEOUT_MS:8000} # 在线探测读取超时时间（毫秒）。
+      policy-max-body-bytes: ${COMPLIANCE_PROBE_POLICY_MAX_BODY_BYTES:4194304} # 政策巡检读取上限，默认 4 MiB，超限拒绝整份样本。
       max-body-bytes: ${COMPLIANCE_PROBE_MAX_BODY_BYTES:524288} # 探测响应体最大读取字节数（默认 512KB）。
 
 system:

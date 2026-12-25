@@ -8,13 +8,19 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
 import org.etd.compliance.engine.controller.vo.ComplianceCatalogVO;
+import org.etd.compliance.engine.controller.vo.PolicyLibraryVO;
 import org.etd.compliance.engine.controller.vo.RuleCatalogVO;
 import org.etd.compliance.engine.controller.vo.RuleCategoryGroupVO;
+import org.etd.compliance.engine.controller.vo.SdkLibraryVO;
+import org.etd.compliance.engine.converter.PolicyLibraryConverter;
 import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
+import org.etd.compliance.engine.core.SdkFingerprintMatcher;
+import org.etd.compliance.engine.core.SdkRuleReference;
 import org.etd.compliance.engine.model.RuleCategoryModel;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
+import org.etd.compliance.engine.model.SdkCatalogModel;
 import org.springframework.stereotype.Service;
 
 /** 合规检测项全景目录治理服务：按数据库分类元数据与平台维度聚合下发检测项。 */
@@ -23,6 +29,38 @@ import org.springframework.stereotype.Service;
 public class ComplianceCatalogService {
 
     private final RuleEngineSnapshotManager snapshotManager;
+    private final SdkFingerprintMatcher fingerprintMatcher;
+
+    /** 以条件字段的类型解析显式模块和分类引用，避免按规则文案猜测。 */
+    public SdkLibraryVO buildSdkLibrary() {
+        RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
+        Map<String, List<String>> refs = new LinkedHashMap<>();
+        for (SdkCatalogModel module : snapshot.getSdks()) {
+            List<String> codes = new ArrayList<>();
+            for (RuleDefinitionModel rule : snapshot.getRules()) {
+                if (SdkRuleReference.referencesModule(rule.getCondition(), module)) {
+                    codes.add(rule.getRuleCode());
+                }
+            }
+            refs.put(module.getSdkCode(), codes);
+        }
+        List<String> covered = fingerprintMatcher.coveredAppleModules(snapshot);
+        return new SdkLibraryVO(snapshot.getReleaseVersion(), snapshot.getSnapshotHash(), snapshot.getSdks(),
+                refs, snapshot.getAppleList(), covered);
+    }
+
+    /** 从同一次快照读取条款和规则，避免刷新期间跨版本混用。 */
+    public PolicyLibraryVO buildPolicyLibrary(String locale, String version) {
+        RuleEngineSnapshot snapshot = version == null ? snapshotManager.getSnapshot() : snapshotManager.readPublished(version);
+        List<PolicyLibraryVO.RuleReference> references = new ArrayList<>();
+        for (RuleDefinitionModel rule : snapshot.getRules()) {
+            RuleI18nModel text = snapshot.resolveI18n(rule.getId(), locale);
+            PolicyLibraryVO.RuleReference item = PolicyLibraryConverter.INSTANCE.toReference(rule, text.getTitle());
+            references.add(item);
+        }
+        return new PolicyLibraryVO(snapshot.getReleaseVersion(), snapshot.getSnapshotHash(), snapshot.getExecutorVersion(),
+                snapshot.getPolicies(), references);
+    }
 
     /** 构建按平台统计与按数据库场景分类分组的合规检测能力目录。 */
     public ComplianceCatalogVO buildCatalog(String platformFilter, String locale) {
@@ -169,6 +207,7 @@ public class ComplianceCatalogService {
         vo.setSeverity(rule.getSeverity());
         vo.setGuidelineRef(rule.getGuidelineRef());
         vo.setOfficialDocUrl(rule.getOfficialDocUrl());
+        vo.setPolicyCheckpointCodes(snapshot.getCheckpointCodeListByRule(rule.getRuleCode()));
         vo.setEvaluatorType(rule.getEvaluatorType());
         vo.setTargetMarkets(rule.getTargetMarkets());
         vo.setFreePreview(rule.getFreePreview());

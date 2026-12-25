@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.etd.compliance.engine.mapper.ComplianceScanHistoryMapper">
+    <!-- 按构建先取最新报告，再与结案时固定的候选规则相交。禁止把更早的结果当成复扫结果。 -->
+    <select id="selectRecheckList" resultType="org.etd.compliance.engine.model.PolicyRecheck">
+        with change_record as (
+            select resolved_version, resolved_at, cast(impact_json as jsonb) as impact
+            from compliance_policy_observation
+            where id = #{changeId} and review_status = 'RESOLVED' and official
+        ), affected as (
+            select item ->> 'ruleCode' as code
+            from change_record, jsonb_array_elements(impact -> 'links') as item
+            union
+            select jsonb_array_elements_text(impact -> 'sdkRuleCodes') as code
+            from change_record
+        ), latest as (
+            select distinct on (platform, app_identifier, build_identifier)
+                id, platform, app_identifier, build_identifier, release_version,
+                snapshot_hash, scanned_at, check_statuses_json
+            from compliance_scan_history
+            where data_status = 1 and del_flag = 0 and build_identifier is not null
+            order by platform, app_identifier, build_identifier, scanned_at desc, id desc
+        )
+        select
+            h.id as history_id,
+            h.platform,
+            h.app_identifier,
+            h.build_identifier,
+            h.release_version,
+            h.snapshot_hash,
+            h.scanned_at,
+            matches.rule_codes
+        from latest h
+        join change_record o on h.scanned_at &lt; o.resolved_at and h.release_version &lt;> o.resolved_version
+        join lateral (
+            select string_agg(entry.key, ',' order by entry.key) as rule_codes
+            from jsonb_each(cast(h.check_statuses_json as jsonb)) entry
+            join affected a on a.code = entry.key
+            where entry.value ->> 'status' &lt;> 'NOT_APPLICABLE'
+        ) matches on matches.rule_codes is not null
+        <if test="before != null">
+            where h.id &lt; #{before}
+        </if>
+        order by h.id desc
+        limit #{limit}
+    </select>
+</mapper>

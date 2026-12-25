@@ -5,6 +5,7 @@ import com.etd.framework.starter.client.core.permission.annotation.Permission;
 import jakarta.validation.Valid;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.etd.common.permission.constant.CompliancePermissionCode;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
@@ -13,29 +14,31 @@ import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
 import org.etd.compliance.engine.controller.vo.AppAdsTxtProbeVO;
 import org.etd.compliance.engine.controller.vo.ComplianceCatalogVO;
 import org.etd.compliance.engine.controller.vo.EngineStatusVO;
-import org.etd.compliance.engine.controller.vo.PolicySourceCheckResultVO;
+import org.etd.compliance.engine.controller.vo.PolicyLibraryVO;
 import org.etd.compliance.engine.controller.vo.RuleCatalogVO;
+import org.etd.compliance.engine.controller.vo.RuleValidationVO;
 import org.etd.compliance.engine.controller.vo.ScanReportVO;
+import org.etd.compliance.engine.controller.vo.SdkLibraryVO;
 import org.etd.compliance.engine.controller.vo.TrademarkSyncResultVO;
 import org.etd.compliance.engine.core.DomainComplianceProber;
 import org.etd.compliance.engine.core.RuleEngineSnapshotManager;
-import org.etd.compliance.engine.entity.CompliancePolicySourceEntity;
 import org.etd.compliance.engine.entity.ComplianceScanHistoryEntity;
 import org.etd.compliance.engine.entity.ComplianceTrademarkCatalogEntity;
 import org.etd.compliance.engine.entity.ComplianceUnknownSdkStatEntity;
 import org.etd.compliance.engine.mapper.ComplianceUnknownSdkStatMapper;
+import org.etd.compliance.engine.model.HistoricalCheck;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
-import org.etd.compliance.engine.model.SdkCatalogModel;
 import org.etd.compliance.engine.service.ComplianceCatalogService;
 import org.etd.compliance.engine.service.ComplianceScanService;
-import org.etd.compliance.engine.service.PolicySourceMonitorService;
 import org.etd.compliance.engine.service.TrademarkCatalogSyncService;
+import org.etd.framework.common.core.constants.PermissionAction;
 import org.etd.framework.common.core.model.ResultModel;
 import org.etd.framework.starter.log.annotation.AutoLog;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -56,7 +59,6 @@ public class ComplianceEngineController {
     private final DomainComplianceProber domainProber;
     private final RuleEngineSnapshotManager snapshotManager;
     private final ComplianceUnknownSdkStatMapper unknownSdkStatMapper;
-    private final PolicySourceMonitorService policySourceMonitorService;
     private final TrademarkCatalogSyncService trademarkCatalogSyncService;
 
     /** 执行一次完整合规预检扫描并返回 4 支柱诊断报告与交付物。 */
@@ -79,25 +81,42 @@ public class ComplianceEngineController {
     }
 
     /** 查询当前生效的规则发动机状态与版本号。 */
+    @AutoLog("查询合规引擎生效状态")
     @GetMapping("/engine/status")
     public ResultModel<EngineStatusVO> status() {
         RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
         return ResultModel.success(toStatusVO(snapshot));
     }
 
-    /** 触发规则引擎内存快照热刷新（零停机加载最新数据库规则与 SDK 目录）。 */
-    @AutoLog("热刷新合规规则引擎快照")
-    @PostMapping("/engine/reload")
-    public ResultModel<EngineStatusVO> reload() {
-        RuleEngineSnapshot snapshot = snapshotManager.reload();
-        return ResultModel.success(toStatusVO(snapshot));
+    /** 只读校验工作目录，不修改任何已封存版本。 */
+    @Permission(action = PermissionAction.READ)
+    @AutoLog("校验合规规则配置")
+    @PostMapping("/engine/validate")
+    public ResultModel<RuleValidationVO> validateRules() {
+        RuleEngineSnapshotManager.Inspection inspection = snapshotManager.validate();
+        return validationResponse(inspection);
     }
 
-    /** 查询已加载的第三方 SDK 指纹目录。 */
+    /** 仅从当前已发布的完整快照同步节点。 */
+    @AutoLog("同步本节点已发布规则快照")
+    @PostMapping("/engine/reload")
+    public ResultModel<RuleValidationVO> reload() {
+        RuleEngineSnapshotManager.Inspection inspection = snapshotManager.reload();
+        return validationResponse(inspection);
+    }
+
+    private ResultModel<RuleValidationVO> validationResponse(RuleEngineSnapshotManager.Inspection inspection) {
+        EngineStatusVO active = toStatusVO(inspection.active());
+        RuleValidationVO response = new RuleValidationVO(inspection.applied(), active, inspection.validation());
+        return ResultModel.success(response);
+    }
+
+    /** 查询当前节点已发布的 SDK 模块、依据与规则引用。 */
     @GetMapping("/sdks")
-    public ResultModel<List<SdkCatalogModel>> listSdks() {
-        RuleEngineSnapshot snapshot = snapshotManager.getSnapshot();
-        return ResultModel.success(snapshot.getSdks());
+    @AutoLog("查询 SDK 知识库")
+    public ResultModel<SdkLibraryVO> listSdks() {
+        SdkLibraryVO library = catalogService.buildSdkLibrary();
+        return ResultModel.success(library);
     }
 
     /** 查询由数据库场景分类治理表驱动的检测能力全景目录（支持按平台筛选与多语言）。 */
@@ -136,7 +155,23 @@ public class ComplianceEngineController {
         return ResultModel.success(list);
     }
 
+    /**
+     * 查询扫描时保存的逐条结论，不使用当前规则重新计算。
+     * @param id 历史记录标识
+     * @param version 扫描时的发布版本，防止混淆内容相同的不同发布
+     * @param hash 扫描时保存的完整内容摘要
+     * @return 当时的逐规则结论与证据引用，摘要不匹配时拒绝返回
+     */
+    @AutoLog("查询历史扫描逐条结论")
+    @GetMapping("/scans/history/{id}/statuses")
+    public ResultModel<Map<String, HistoricalCheck>> statuses(
+            @PathVariable Long id, @RequestParam String version, @RequestParam String hash) {
+        Map<String, HistoricalCheck> statuses = scanService.readStatuses(id, version, hash);
+        return ResultModel.success(statuses);
+    }
+
     /** 查询合规扫描历史记录与复查趋势（支持按包名筛选）。 */
+    @AutoLog("查询合规扫描历史")
     @GetMapping("/scans/history")
     public ResultModel<List<ComplianceScanHistoryEntity>> listScanHistory(
             @RequestParam(required = false) String appIdentifier,
@@ -153,19 +188,21 @@ public class ComplianceEngineController {
         return ResultModel.success(riskyApps);
     }
 
-    /** 查询全部官方政策监控源状态。 */
-    @GetMapping("/policy-sources")
-    public ResultModel<List<CompliancePolicySourceEntity>> listPolicySources() {
-        List<CompliancePolicySourceEntity> sources = policySourceMonitorService.listPolicySources();
-        return ResultModel.success(sources);
-    }
-
-    /** 手动触发全部官方政策源即时巡检与 SHA-256 变更比对。 */
-    @AutoLog("巡检官方政策变更源")
-    @PostMapping("/policy-sources/check")
-    public ResultModel<List<PolicySourceCheckResultVO>> checkPolicySources() {
-        List<PolicySourceCheckResultVO> results = policySourceMonitorService.checkAllSources();
-        return ResultModel.success(results);
+    /**
+     * 按快照查询官方政策及规则引用，历史查询失败时禁止替换为最新版本。
+     * @param version 指定已发布版本，省略则取当前节点快照
+     * @param acceptLanguage 规则标题首选语言，政策摘要按库中原文返回
+     * @return 同一发布版本的政策依据链和规则目录，规则参考链接不代表正式关联
+     * @throws IllegalStateException 规则快照尚未就绪
+     */
+    @AutoLog("查询官方政策库和规则依据")
+    @GetMapping("/policies")
+    public ResultModel<PolicyLibraryVO> getPolicyLibrary(
+            @RequestParam(required = false) String version,
+            @RequestHeader(value = "Accept-Language", required = false) String acceptLanguage) {
+        String locale = resolveLocale(acceptLanguage);
+        PolicyLibraryVO library = catalogService.buildPolicyLibrary(locale, version);
+        return ResultModel.success(library);
     }
 
     /** 查询数据库中的第三方品牌与商标风控目录（支持按分类或数据源过滤）。 */
@@ -189,6 +226,8 @@ public class ComplianceEngineController {
     private EngineStatusVO toStatusVO(RuleEngineSnapshot snapshot) {
         EngineStatusVO vo = new EngineStatusVO();
         vo.setReleaseVersion(snapshot.getReleaseVersion());
+        vo.setSnapshotHash(snapshot.getSnapshotHash());
+        vo.setExecutorVersion(snapshot.getExecutorVersion());
         vo.setLoadedAt(snapshot.getLoadedAt());
         vo.setSdkCount(snapshot.getSdks().size());
         vo.setRuleCount(snapshot.getRules().size());
@@ -207,6 +246,7 @@ public class ComplianceEngineController {
         vo.setSeverity(rule.getSeverity());
         vo.setGuidelineRef(rule.getGuidelineRef());
         vo.setOfficialDocUrl(rule.getOfficialDocUrl());
+        vo.setPolicyCheckpointCodes(snapshot.getCheckpointCodeListByRule(rule.getRuleCode()));
         vo.setEvaluatorType(rule.getEvaluatorType());
         vo.setTargetMarkets(rule.getTargetMarkets());
         vo.setFreePreview(rule.getFreePreview());

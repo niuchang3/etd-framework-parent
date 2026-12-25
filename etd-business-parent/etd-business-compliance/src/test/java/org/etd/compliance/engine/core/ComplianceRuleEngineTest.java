@@ -1,40 +1,116 @@
 package org.etd.compliance.engine.core;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.etd.compliance.engine.constant.CheckStatus;
 import org.etd.compliance.engine.constant.ComplianceEngineConstant;
-import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
+import org.etd.compliance.engine.constant.EvidenceCode;
 import org.etd.compliance.engine.controller.vo.ArtifactsBundleVO;
 import org.etd.compliance.engine.controller.vo.ComplianceFindingVO;
+import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
+import org.etd.compliance.engine.evaluator.RuleContext;
+import org.etd.compliance.engine.evaluator.RuleEvaluator;
+import org.etd.compliance.engine.evaluator.VersionEvaluator;
+import org.etd.compliance.engine.model.PolicyLibrary;
+import org.etd.compliance.engine.model.RuleCategoryModel;
 import org.etd.compliance.engine.model.RuleDefinitionModel;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
 import org.etd.compliance.engine.model.RuleI18nModel;
+import org.etd.compliance.engine.model.ScanFacts;
 import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.model.SdkKnowledge.Fingerprint;
+import org.etd.compliance.engine.model.SdkKnowledge.Policy;
+import org.etd.compliance.engine.model.SdkKnowledge.Practice;
+import org.etd.compliance.engine.model.SdkKnowledge.Source;
+import org.etd.compliance.engine.model.SdkKnowledge.VersionRule;
+import org.etd.compliance.engine.model.TrademarkCatalogModel;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /** 聚焦验证合规发动机核心链路：指纹识别、按区域过滤规则评估、双语渲染与交付物合成。 */
 class ComplianceRuleEngineTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final SdkFingerprintMatcher matcher = new SdkFingerprintMatcher();
-    private final ComplianceRuleEngine ruleEngine = new ComplianceRuleEngine();
+    private final RuleEvaluatorRegistry registry = new RuleEvaluatorRegistry();
+    private final ComplianceRuleEngine ruleEngine = new ComplianceRuleEngine(registry);
     private final ArtifactGenerator artifactGenerator = new ArtifactGenerator();
+
+    @Test
+    void shouldRejectDuplicateEvaluatorTypesBeforeScanning() {
+        RuleEvaluator[] versions = VersionEvaluator.values();
+        Assertions.assertThrows(IllegalStateException.class, () -> new RuleEvaluatorRegistry(versions, versions));
+    }
+
+    /** 空返回和抛错只能影响当前项，后续规则必须正常产出，保留证据用于定位。 */
+    @Test
+    void shouldIsolateNullAndThrowingEvaluators() {
+        RuleEvaluator broken = Mockito.mock(RuleEvaluator.class);
+        Mockito.when(broken.getType()).thenReturn(ComplianceEngineConstant.EVAL_BOOLEAN_CONFIG_CONFLICT);
+        Mockito.when(broken.evaluate(Mockito.any(RuleContext.class))).thenReturn(null).thenThrow(IllegalArgumentException.class);
+        RuleEvaluator[] implementations = {broken, VersionEvaluator.MIN_TARGET_SDK};
+        RuleEvaluatorRegistry isolated = new RuleEvaluatorRegistry(implementations);
+        ComplianceRuleEngine engine = new ComplianceRuleEngine(isolated);
+        ScanFacts facts = new ScanFacts();
+        facts.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+        facts.setDebuggable(false);
+        facts.setTargetSdkVersion(36);
+        List<DetectedSdkVO> sdks = List.of();
+        RuleEngineSnapshot snapshot = createIsolationSnapshot();
+        ComplianceRuleEngine.EvaluationResult result = engine.evaluate(facts, sdks, null, snapshot, "zh");
+        Assertions.assertEquals(2, result.getStatusCounts().get(CheckStatus.ERROR));
+        Assertions.assertEquals(1, result.getStatusCounts().get(CheckStatus.PASSED));
+        Assertions.assertEquals(CheckStatus.PASSED, result.getChecks().getLast().getStatus());
+        Set<EvidenceCode> expected = Set.of(EvidenceCode.DEBUGGABLE);
+        Assertions.assertEquals(expected, result.getChecks().getFirst().getEvidenceCodes());
+        Assertions.assertTrue(result.getFindings().isEmpty());
+    }
+
+    private RuleEngineSnapshot createIsolationSnapshot() {
+        List<RuleDefinitionModel> rules = new ArrayList<>();
+        for (String code : List.of("NULL_RESULT", "EXCEPTION", "VALID")) {
+            RuleDefinitionModel rule = new RuleDefinitionModel();
+            rule.setRuleCode(code);
+            rule.setPlatform(ComplianceEngineConstant.PLATFORM_ANDROID);
+            ObjectNode condition = objectMapper.createObjectNode();
+            if ("VALID".equals(code)) {
+                rule.setEvaluatorType(ComplianceEngineConstant.EVAL_MIN_TARGET_SDK);
+                condition.put("minTargetSdk", 36);
+            } else {
+                rule.setEvaluatorType(ComplianceEngineConstant.EVAL_BOOLEAN_CONFIG_CONFLICT);
+                condition.put("forbiddenTrueFlag", "debuggable");
+            }
+            rule.setCondition(condition);
+            rules.add(rule);
+        }
+        List<SdkCatalogModel> sdks = List.of();
+        Map<String, SdkCatalogModel> sdkByCode = Map.of();
+        Map<Long, Map<String, RuleI18nModel>> texts = Map.of();
+        return testSnapshot("sample", Instant.EPOCH, sdks, sdkByCode, rules, texts);
+    }
 
     @Test
     void shouldDetectPaymentAndAuthBlockersAndGenerateArtifacts() throws Exception {
         RuleEngineSnapshot snapshot = buildTestSnapshot();
-        ScanRequestDTO request = new ScanRequestDTO();
+        ScanFacts request = new ScanFacts();
         request.setPlatform("ios");
         request.setAppIdentifier("com.demo.payapp");
+        request.setUsesThirdPartyPrimaryLogin(true);
+        request.setHasAppleLoginException(false);
+        request.setHasEquivalentLogin(false);
         request.setTargetMarkets(Collections.singletonList("US"));
         request.setBusinessGoodsType(ComplianceEngineConstant.GOODS_DIGITAL);
         request.setHasPrivacyManifest(Boolean.FALSE);
+        request.setEntitlements(Collections.emptyList());
         request.setRawDependencies(Arrays.asList("StripePaymentSheet:23.26.0", "FBSDKLoginKit:17.1.0", "UnknownLib"));
 
         SdkFingerprintMatcher.MatchResult match = matcher.match("ios", request.getRawDependencies(), snapshot);
@@ -61,7 +137,7 @@ class ComplianceRuleEngineTest {
     @Test
     void shouldTriggerEeaRuleOnlyWhenEeaTargetMarketSelected() throws Exception {
         RuleEngineSnapshot snapshot = buildTestSnapshot();
-        ScanRequestDTO request = new ScanRequestDTO();
+        ScanFacts request = new ScanFacts();
         request.setPlatform("ios");
         request.setAppIdentifier("com.demo.euapp");
         request.setTargetMarkets(Collections.singletonList("EEA"));
@@ -123,7 +199,7 @@ class ComplianceRuleEngineTest {
                 "{\"whenQuestionnaireTrue\":\"hasUgcOrAiContent\",\"requireQuestionnaireTrue\":\"hasContentModerationFlow\"}"));
         ugcRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
 
-        RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
+        RuleEngineSnapshot snapshot = testSnapshot(
                 "2026.12.1",
                 Instant.now(),
                 base.getSdks(),
@@ -131,7 +207,7 @@ class ComplianceRuleEngineTest {
                 Arrays.asList(minIosSdkRule, privacyUrlRule, ugcRule),
                 Collections.emptyMap());
 
-        ScanRequestDTO request = new ScanRequestDTO();
+        ScanFacts request = new ScanFacts();
         request.setPlatform("ios");
         request.setAppIdentifier("com.demo.ugcapp");
         request.setIosBuildSdkVersion("18.5");
@@ -154,18 +230,16 @@ class ComplianceRuleEngineTest {
         firebase.setSdkCode("firebase_analytics");
         firebase.setSdkName("Firebase Analytics");
         firebase.setSdkCategory("ANALYTICS");
-        firebase.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("FirebaseAnalytics")));
-        firebase.setApplePrivacyManifest(objectMapper.readTree(
-                "{\"collectedDataTypes\":[{\"type\":\"NSPrivacyCollectedDataTypeDeviceID\",\"linked\":false,\"tracking\":false,\"purposes\":[\"NSPrivacyCollectedDataTypePurposeAnalytics\"]}],\"requiredReasonApis\":[]}"));
+        configureSdk(firebase, "iosFrameworks", "FirebaseAnalytics");
+        setPractice(firebase, "DeviceID", "Analytics", false, false);
 
         SdkCatalogModel admob = new SdkCatalogModel();
         admob.setId(12L);
         admob.setSdkCode("google_admob");
         admob.setSdkName("Google AdMob");
         admob.setSdkCategory(ComplianceEngineConstant.CATEGORY_AD_NETWORK);
-        admob.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("GoogleMobileAds")));
-        admob.setApplePrivacyManifest(objectMapper.readTree(
-                "{\"collectedDataTypes\":[{\"type\":\"NSPrivacyCollectedDataTypeDeviceID\",\"linked\":false,\"tracking\":true,\"purposes\":[\"NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising\"]}],\"requiredReasonApis\":[]}"));
+        configureSdk(admob, "iosFrameworks", "GoogleMobileAds");
+        setPractice(admob, "DeviceID", "ThirdPartyAdvertising", true, false);
 
         RuleDefinitionModel consentRule = new RuleDefinitionModel();
         consentRule.setId(301L);
@@ -192,7 +266,7 @@ class ComplianceRuleEngineTest {
         Map<String, SdkCatalogModel> byCode = new HashMap<String, SdkCatalogModel>();
         byCode.put(firebase.getSdkCode(), firebase);
         byCode.put(admob.getSdkCode(), admob);
-        RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
+        RuleEngineSnapshot snapshot = testSnapshot(
                 "2026.12.2",
                 Instant.now(),
                 Arrays.asList(firebase, admob),
@@ -201,7 +275,7 @@ class ComplianceRuleEngineTest {
                 Collections.emptyMap());
 
         // 1. 仅接 Firebase Analytics + 已配 Consent Mode v2 键（无 CMP）：不应误报
-        ScanRequestDTO firebaseOnlyReq = new ScanRequestDTO();
+        ScanFacts firebaseOnlyReq = new ScanFacts();
         firebaseOnlyReq.setPlatform("android");
         firebaseOnlyReq.setInputMode("binary");
         firebaseOnlyReq.setAppIdentifier("com.demo.analytics");
@@ -216,7 +290,7 @@ class ComplianceRuleEngineTest {
         Assertions.assertTrue(fbEval.getFindings().isEmpty());
 
         // 2. 合并 Firebase + AdMob 的 PrivacyInfo.xcprivacy：DeviceID 应保留 tracking=true 与双用途并集
-        ScanRequestDTO bothReq = new ScanRequestDTO();
+        ScanFacts bothReq = new ScanFacts();
         bothReq.setPlatform("ios");
         bothReq.setAppIdentifier("com.demo.ads");
         bothReq.setRawDependencies(Arrays.asList("FirebaseAnalytics", "GoogleMobileAds"));
@@ -230,21 +304,24 @@ class ComplianceRuleEngineTest {
     }
 
     @Test
-    void shouldSupportMultiSdkMatchSkippedStatusAndSafeArtifacts() throws Exception {
+    void shouldSupportMultiSdkMatchUnknownStatusAndSafeArtifacts() throws Exception {
         SdkCatalogModel admob = new SdkCatalogModel();
         admob.setId(31L);
         admob.setSdkCode("google_admob");
         admob.setSdkName("Google AdMob");
         admob.setSdkCategory(ComplianceEngineConstant.CATEGORY_AD_NETWORK);
-        admob.setAppAdsTxtDomain("google.com");
-        admob.setFingerprints(Collections.singletonMap("flutterPubPackages", Collections.singletonList("google_mobile_ads")));
+        configureSdk(admob, "flutterPubPackages", "google_mobile_ads");
+        List<String> reasons = List.of();
+        Policy domain = new Policy("both", "APP_ADS_TXT", "google.com", reasons, "test", "DOC");
+        List<Policy> policies = List.of(domain);
+        admob.setPolicies(policies);
 
         SdkCatalogModel ump = new SdkCatalogModel();
         ump.setId(32L);
         ump.setSdkCode("google_ump");
         ump.setSdkName("Google UMP");
         ump.setSdkCategory(ComplianceEngineConstant.CATEGORY_CMP);
-        ump.setFingerprints(Collections.singletonMap("flutterPubPackages", Collections.singletonList("google_mobile_ads")));
+        configureSdk(ump, "flutterPubPackages", "google_mobile_ads");
 
         RuleDefinitionModel privacyUrlRule = new RuleDefinitionModel();
         privacyUrlRule.setId(401L);
@@ -259,7 +336,7 @@ class ComplianceRuleEngineTest {
         Map<String, SdkCatalogModel> byCode = new HashMap<String, SdkCatalogModel>();
         byCode.put(admob.getSdkCode(), admob);
         byCode.put(ump.getSdkCode(), ump);
-        RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
+        RuleEngineSnapshot snapshot = testSnapshot(
                 "2026.12.5",
                 Instant.now(),
                 Arrays.asList(admob, ump),
@@ -267,21 +344,23 @@ class ComplianceRuleEngineTest {
                 Collections.singletonList(privacyUrlRule),
                 Collections.emptyMap());
 
-        // 1. Flutter google_mobile_ads 应同时命中 google_admob 和 google_ump
+        // 共享桥接库只提供候选，不证明原生模块都已集成。
         SdkFingerprintMatcher.MatchResult match =
                 matcher.match("android", Collections.singletonList("google_mobile_ads:5.1.0"), snapshot);
-        Assertions.assertEquals(2, match.getDetectedSdks().size());
+        Assertions.assertTrue(match.getDetectedSdks().isEmpty());
+        List<String> expected = List.of("google_admob", "google_ump");
+        Assertions.assertEquals(expected, match.getAmbiguousDependencies().get("google_mobile_ads:5.1.0"));
 
-        // 2. 未填 privacyPolicyUrl 时应归入 SKIPPED 而非 PASSED
-        ScanRequestDTO req = new ScanRequestDTO();
+        // 2. 未填 privacyPolicyUrl 时应归入 UNKNOWN 而非 PASSED
+        ScanFacts req = new ScanFacts();
         req.setPlatform("android");
         req.setAppIdentifier("com.demo.flutter");
         req.setUsesCleartextTraffic(Boolean.TRUE);
         ComplianceRuleEngine.EvaluationResult eval =
                 ruleEngine.evaluate(req, match.getDetectedSdks(), null, snapshot, "zh");
         Assertions.assertTrue(eval.getFindings().isEmpty());
-        Assertions.assertTrue(eval.getPassedChecks().isEmpty());
-        Assertions.assertEquals(1, eval.getSkippedChecks().size());
+        Assertions.assertEquals(0, eval.getStatusCounts().get(CheckStatus.PASSED));
+        Assertions.assertEquals(1, eval.getStatusCounts().get(CheckStatus.UNKNOWN));
 
         // 3. PrivacyInfo 绝不能把 google.com 写入 NSPrivacyTrackingDomains；明文流量时 Data Safety 传输加密应为 FALSE
         ArtifactsBundleVO artifacts = artifactGenerator.generate(req, match.getDetectedSdks(), snapshot);
@@ -296,21 +375,21 @@ class ComplianceRuleEngineTest {
         openai.setSdkCode("openai_sdk");
         openai.setSdkName("OpenAI SDK");
         openai.setSdkCategory("AI_PROVIDER");
-        openai.setFingerprints(Collections.singletonMap("iosPodsOrSpm", Collections.singletonList("OpenAI")));
+        configureSdk(openai, "iosPodsOrSpm", "OpenAI");
 
         SdkCatalogModel applovin = new SdkCatalogModel();
         applovin.setId(52L);
         applovin.setSdkCode("applovin_max");
         applovin.setSdkName("AppLovin MAX");
         applovin.setSdkCategory(ComplianceEngineConstant.CATEGORY_AD_NETWORK);
-        applovin.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("AppLovinSDK")));
+        configureSdk(applovin, "iosFrameworks", "AppLovinSDK");
 
         SdkCatalogModel stripe = new SdkCatalogModel();
         stripe.setId(53L);
         stripe.setSdkCode("stripe_sdk");
         stripe.setSdkName("Stripe");
         stripe.setSdkCategory(ComplianceEngineConstant.CATEGORY_THIRD_PARTY_PAYMENT);
-        stripe.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("Stripe")));
+        configureSdk(stripe, "iosFrameworks", "Stripe");
 
         RuleDefinitionModel aiRule = new RuleDefinitionModel();
         aiRule.setId(501L);
@@ -359,7 +438,7 @@ class ComplianceRuleEngineTest {
         byCode.put(openai.getSdkCode(), openai);
         byCode.put(applovin.getSdkCode(), applovin);
         byCode.put(stripe.getSdkCode(), stripe);
-        RuleEngineSnapshot snapshot = new RuleEngineSnapshot(
+        RuleEngineSnapshot snapshot = testSnapshot(
                 "2026.12.6",
                 Instant.now(),
                 Arrays.asList(openai, applovin, stripe),
@@ -368,7 +447,7 @@ class ComplianceRuleEngineTest {
                 Collections.emptyMap());
 
         // 1. iOS 已确认 AI 披露 + 已配 external-purchase-link + 未选 EEA 市场：应全部通过，不误报 AI/Pay/EEA
-        ScanRequestDTO iosPassReq = new ScanRequestDTO();
+        ScanFacts iosPassReq = new ScanFacts();
         iosPassReq.setPlatform("ios");
         iosPassReq.setAppIdentifier("com.demo.clean");
         iosPassReq.setBusinessGoodsType(ComplianceEngineConstant.GOODS_DIGITAL);
@@ -389,7 +468,7 @@ class ComplianceRuleEngineTest {
         Assertions.assertTrue(eeaCodes.contains("AD_EEA_CONSENT_MODE_V2_MISSING"));
 
         // 3. Android 存在某个 Service 漏配 foregroundServiceType（hasServiceMissingFgsType=true）：应命中
-        ScanRequestDTO androidReq = new ScanRequestDTO();
+        ScanFacts androidReq = new ScanFacts();
         androidReq.setPlatform("android");
         androidReq.setAppIdentifier("com.demo.fgs");
         androidReq.setPermissions(Arrays.asList(
@@ -414,20 +493,17 @@ class ComplianceRuleEngineTest {
         stripe.setSdkCode("stripe_sdk");
         stripe.setSdkName("Stripe Mobile SDK");
         stripe.setSdkCategory(ComplianceEngineConstant.CATEGORY_THIRD_PARTY_PAYMENT);
-        stripe.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("StripePaymentSheet")));
-        stripe.setMinCompliantVersion(Collections.singletonMap("ios", "23.25.0"));
-        stripe.setApplePrivacyManifest(objectMapper.readTree(
-                "{\"collectedDataTypes\":[{\"type\":\"NSPrivacyCollectedDataTypePaymentInfo\",\"linked\":true,\"tracking\":false,\"purposes\":[\"NSPrivacyCollectedDataTypePurposeAppFunctionality\"]}],\"requiredReasonApis\":[]}"));
-        stripe.setGoogleDataSafety(objectMapper.readTree(
-                "{\"collected\":[\"USER_PAYMENT_INFO\"],\"shared\":[],\"purposes\":[\"APP_FUNCTIONALITY\"]}"));
+        configureSdk(stripe, "iosFrameworks", "StripePaymentSheet");
+        setPractice(stripe, "PaymentInfo", "AppFunctionality", false, true);
+        setBaseline(stripe, "23.25.0");
 
         SdkCatalogModel fbLogin = new SdkCatalogModel();
         fbLogin.setId(2L);
         fbLogin.setSdkCode("facebook_login");
         fbLogin.setSdkName("Facebook Login");
         fbLogin.setSdkCategory(ComplianceEngineConstant.CATEGORY_SOCIAL_LOGIN);
-        fbLogin.setFingerprints(Collections.singletonMap("iosFrameworks", Collections.singletonList("FBSDKLoginKit")));
-        fbLogin.setMinCompliantVersion(Collections.singletonMap("ios", "17.0.0"));
+        configureSdk(fbLogin, "iosFrameworks", "FBSDKLoginKit");
+        setBaseline(fbLogin, "17.0.0");
 
         RuleDefinitionModel payRule = new RuleDefinitionModel();
         payRule.setId(101L);
@@ -446,9 +522,10 @@ class ComplianceRuleEngineTest {
         siwaRule.setPillar(ComplianceEngineConstant.PILLAR_STORE_READINESS);
         siwaRule.setPlatform("ios");
         siwaRule.setSeverity(ComplianceEngineConstant.SEVERITY_BLOCKER);
-        siwaRule.setEvaluatorType(ComplianceEngineConstant.EVAL_MISSING_ENTITLEMENT);
+        siwaRule.setEvaluatorType(ComplianceEngineConstant.EVAL_BOOLEAN_CONFIG_CONFLICT);
         siwaRule.setCondition(objectMapper.readTree(
-                "{\"hasSdkCategory\":\"SOCIAL_LOGIN\",\"requiredEntitlement\":\"com.apple.developer.applesignin\"}"));
+                "{\"whenQuestionnaireTrue\":\"usesThirdPartyPrimaryLogin\",\"unlessFlagTrue\":\"hasAppleLoginException\","
+                        + "\"requireQuestionnaireTrue\":\"hasEquivalentLogin\"}"));
         siwaRule.setTargetMarkets(Collections.singletonList("GLOBAL"));
 
         RuleDefinitionModel eeaDsaRule = new RuleDefinitionModel();
@@ -474,12 +551,62 @@ class ComplianceRuleEngineTest {
         byCode.put(stripe.getSdkCode(), stripe);
         byCode.put(fbLogin.getSdkCode(), fbLogin);
 
-        return new RuleEngineSnapshot(
+        return testSnapshot(
                 "2026.11.1",
                 Instant.now(),
                 Arrays.asList(stripe, fbLogin),
                 byCode,
                 Arrays.asList(payRule, siwaRule, eeaDsaRule),
                 i18n);
+    }
+
+    private static void configureSdk(SdkCatalogModel sdk, String ecosystem, String identifier) {
+        Fingerprint fp = new Fingerprint("both", ecosystem, "EXACT", identifier, "DOC");
+        List<Fingerprint> fingerprints = List.of(fp);
+        List<VersionRule> versions = List.of();
+        List<Practice> practices = List.of();
+        List<Policy> policies = List.of();
+        Source source = new Source("DOC", "https://example.org", null, Instant.EPOCH);
+        List<Source> sources = List.of(source);
+        sdk.setSources(sources);
+        sdk.setFingerprints(fingerprints);
+        sdk.setVersionRules(versions);
+        sdk.setPractices(practices);
+        sdk.setPolicies(policies);
+    }
+
+    private static void setBaseline(SdkCatalogModel sdk, String version) {
+        VersionRule rule = new VersionRule("ios", "BASELINE", version, "test", null, null, "DOC");
+        List<VersionRule> rules = List.of(rule);
+        sdk.setVersionRules(rules);
+    }
+
+    private static void setPractice(SdkCatalogModel sdk, String data, String purpose, boolean tracking, boolean linked) {
+        List<String> purposes = List.of("NSPrivacyCollectedDataTypePurpose" + purpose);
+        Practice apple = new Practice("ios", "NSPrivacyCollectedDataType" + data, purposes, true, null, tracking,
+                linked, "UNCONFIRMED", "test", "DOC");
+        List<Practice> practices = new ArrayList<>();
+        practices.add(apple);
+        if ("PaymentInfo".equals(data)) {
+            List<String> usage = List.of("APP_FUNCTIONALITY");
+            Practice google = new Practice("android", "USER_PAYMENT_INFO", usage, true, false, null, null,
+                    "UNCONFIRMED", "test", "DOC");
+            practices.add(google);
+        }
+        sdk.setPractices(practices);
+    }
+
+    private static RuleEngineSnapshot testSnapshot(String version, Instant loadedAt, List<SdkCatalogModel> sdks,
+            Map<String, SdkCatalogModel> index, List<RuleDefinitionModel> rules,
+            Map<Long, Map<String, RuleI18nModel>> texts) {
+        List<RuleCategoryModel> categories = List.of();
+        List<TrademarkCatalogModel> brands = List.of();
+        List<PolicyLibrary.Source> sources = List.of();
+        List<PolicyLibrary.Clause> clauses = List.of();
+        List<PolicyLibrary.Requirement> requirements = List.of();
+        List<PolicyLibrary.Checkpoint> checkpoints = List.of();
+        List<PolicyLibrary.CheckpointRule> links = List.of();
+        PolicyLibrary policies = new PolicyLibrary(sources, clauses, requirements, checkpoints, links);
+        return new RuleEngineSnapshot(version, "test-digest", "test-executor", loadedAt, sdks, index, categories, rules, texts, brands, policies, null);
     }
 }

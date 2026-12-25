@@ -17,7 +17,7 @@ class TrademarkCatalogSyncServiceTest {
         ObjectMapper objectMapper = new ObjectMapper();
         ComplianceProbeProperties probeProperties = new ComplianceProbeProperties();
         TrademarkCatalogSyncService syncService = new TrademarkCatalogSyncService(
-                null, null, null, probeProperties, objectMapper);
+                null, null, probeProperties, objectMapper);
 
         String sampleJson = """
                 [

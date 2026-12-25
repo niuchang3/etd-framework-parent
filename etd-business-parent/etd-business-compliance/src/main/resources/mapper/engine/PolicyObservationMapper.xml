@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.etd.compliance.engine.mapper.PolicyObservationMapper">
+    <insert id="insertObservation">
+        insert into compliance_policy_observation (
+            source_code,
+            source_name,
+            official,
+            source_url,
+            resolved_url,
+            observed_at,
+            previous_id,
+            content_hash,
+            content_text,
+            release_version,
+            snapshot_hash,
+            impact_json,
+            review_status
+        ) values (
+            #{sourceCode},
+            #{sourceName},
+            #{official},
+            #{sourceUrl},
+            #{resolvedUrl},
+            #{observedAt},
+            #{previousId},
+            #{contentHash},
+            #{contentText},
+            #{releaseVersion},
+            #{snapshotHash},
+            #{impactJson},
+            #{reviewStatus}
+        )
+    </insert>
+
+    <select id="selectLatest" resultType="org.etd.compliance.engine.model.PolicyObservation">
+        select
+            id,
+            source_code,
+            source_name,
+            official,
+            source_url,
+            resolved_url,
+            observed_at,
+            previous_id,
+            content_hash,
+            content_text,
+            release_version,
+            snapshot_hash,
+            impact_json,
+            review_status
+        from compliance_policy_observation
+        where source_code = #{code}
+        order by id desc
+        limit 1
+    </select>
+
+    <sql id="changeColumns">
+        id,
+        source_code,
+        source_name,
+        official,
+        source_url,
+        resolved_url,
+        observed_at,
+        content_hash,
+        release_version,
+        snapshot_hash,
+        review_status,
+        reviewed_at,
+        reviewed_by,
+        review_note,
+        resolved_at,
+        resolved_by,
+        resolution_note,
+        resolved_version
+    </sql>
+
+    <select id="selectChangeList" resultType="org.etd.compliance.engine.model.PolicyChange">
+        select <include refid="changeColumns"/>
+        from compliance_policy_observation
+        where previous_id is not null
+        <if test="status != null">
+            and review_status = #{status}
+        </if>
+        <if test="code != null">
+            and source_code = #{code}
+        </if>
+        <if test="before != null">
+            and id &lt; #{before}
+        </if>
+        order by id desc
+        limit #{limit}
+    </select>
+
+    <select id="selectChange" resultType="org.etd.compliance.engine.model.PolicyChange">
+        select <include refid="changeColumns"/>
+        from compliance_policy_observation
+        where id = #{id} and previous_id is not null
+    </select>
+
+    <select id="selectEvidence" resultType="org.etd.compliance.engine.model.PolicyEvidence">
+        select
+            p.content_hash as previous_hash,
+            p.content_text as previous_text,
+            o.content_text as current_text,
+            o.impact_json
+        from compliance_policy_observation o
+        join compliance_policy_observation p on p.id = o.previous_id and p.source_code = o.source_code
+        where o.id = #{id}
+    </select>
+
+    <update id="updateReview">
+        update compliance_policy_observation
+        set review_status = #{status},
+            reviewed_at = current_timestamp,
+            reviewed_by = #{actor},
+            review_note = #{note}
+        where id = #{id} and official and review_status = 'PENDING'
+    </update>
+
+    <update id="updateResolution">
+        update compliance_policy_observation
+        set review_status = 'RESOLVED',
+            resolved_at = current_timestamp,
+            resolved_by = #{actor},
+            resolution_note = #{note},
+            resolved_version = #{version}
+        where id = #{id} and official and review_status = 'CONFIRMED'
+    </update>
+</mapper>

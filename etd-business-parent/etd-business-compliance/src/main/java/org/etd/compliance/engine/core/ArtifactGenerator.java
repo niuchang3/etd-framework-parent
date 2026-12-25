@@ -1,6 +1,5 @@
 package org.etd.compliance.engine.core;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -8,11 +7,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import org.etd.compliance.engine.controller.dto.ScanRequestDTO;
+import org.etd.compliance.engine.constant.ComplianceEngineConstant;
+import org.etd.compliance.engine.constant.SdkCatalogCode;
 import org.etd.compliance.engine.controller.vo.ArtifactsBundleVO;
 import org.etd.compliance.engine.controller.vo.DetectedSdkVO;
 import org.etd.compliance.engine.model.RuleEngineSnapshot;
+import org.etd.compliance.engine.model.ScanFacts;
 import org.etd.compliance.engine.model.SdkCatalogModel;
+import org.etd.compliance.engine.model.SdkKnowledge.Policy;
+import org.etd.compliance.engine.model.SdkKnowledge.Practice;
+import org.etd.compliance.engine.model.SdkKnowledge.Source;
 import org.springframework.stereotype.Component;
 
 /** 基于命中 SDK 元数据动态合并去重生成 4 类商店可用交付物。 */
@@ -21,13 +25,14 @@ public class ArtifactGenerator {
 
     /** 一次性合成 PrivacyInfo.xcprivacy、Data Safety CSV、缺失 SKAN XML 与审核备注模板。 */
     public ArtifactsBundleVO generate(
-            ScanRequestDTO request,
+            ScanFacts request,
             List<DetectedSdkVO> detectedSdks,
             RuleEngineSnapshot snapshot) {
         List<SdkCatalogModel> matchedModels = resolveCatalogModels(detectedSdks, snapshot);
+        List<Practice> disclosures = disclosures(detectedSdks, snapshot);
         ArtifactsBundleVO bundle = new ArtifactsBundleVO();
-        bundle.setApplePrivacyManifestXml(buildApplePrivacyManifest(matchedModels));
-        bundle.setGoogleDataSafetyCsv(buildGoogleDataSafetyCsv(request, matchedModels));
+        bundle.setApplePrivacyManifestXml(buildApplePrivacyManifest(matchedModels, disclosures));
+        bundle.setGoogleDataSafetyCsv(buildGoogleDataSafetyCsv(request, disclosures));
         bundle.setMissingSkAdNetworkXml(buildMissingSkAdNetworkXml(request, matchedModels));
         bundle.setReviewerNotesText(buildReviewerNotes(request, matchedModels));
         return bundle;
@@ -45,20 +50,45 @@ public class ArtifactGenerator {
         return result;
     }
 
-    private String buildApplePrivacyManifest(List<SdkCatalogModel> sdks) {
-        Map<String, MergedDataType> dataTypes = new LinkedHashMap<String, MergedDataType>();
-        Map<String, Set<String>> apiReasons = new LinkedHashMap<String, Set<String>>();
-        boolean hasTracking = false;
-
-        for (SdkCatalogModel sdk : sdks) {
-            JsonNode manifest = sdk.getApplePrivacyManifest();
-            if (manifest == null || manifest.isMissingNode()) {
+    /** 可选功能不靠模块存在推断。限定具体版本的披露仅在该版本唯一可确认时预填。 */
+    private List<Practice> disclosures(List<DetectedSdkVO> detectedModules, RuleEngineSnapshot snapshot) {
+        List<Practice> result = new ArrayList<>();
+        for (DetectedSdkVO detected : detectedModules) {
+            SdkCatalogModel module = snapshot.getSdkByCode().get(detected.getSdkCode());
+            if (module == null) {
                 continue;
             }
-            if (mergeCollectedDataTypes(manifest.path("collectedDataTypes"), dataTypes)) {
-                hasTracking = true;
+            for (Practice practice : module.getPractices()) {
+                if (!SdkCatalogCode.OPTIONAL.equals(practice.activation())
+                        && sourceApplies(module, practice.sourceCode(), detected)) {
+                    result.add(practice);
+                }
             }
-            mergeRequiredReasonApis(manifest.path("requiredReasonApis"), apiReasons);
+        }
+        return result;
+    }
+
+    private boolean sourceApplies(SdkCatalogModel module, String code, DetectedSdkVO detected) {
+        for (Source source : module.getSources()) {
+            if (source.sourceCode().equals(code)) {
+                return source.applicableVersion() == null || detected.getDetectedVersions().size() == 1
+                        && detected.getDetectedVersions().contains(source.applicableVersion());
+            }
+        }
+        return false;
+    }
+
+    private String buildApplePrivacyManifest(List<SdkCatalogModel> sdks, List<Practice> disclosures) {
+        Map<String, MergedDataType> dataTypes = new LinkedHashMap<String, MergedDataType>();
+        Map<String, Set<String>> apiReasons = new LinkedHashMap<String, Set<String>>();
+        boolean hasTracking = mergeCollectedDataTypes(disclosures, dataTypes);
+        for (SdkCatalogModel sdk : sdks) {
+            for (Policy policy : sdk.getPolicies()) {
+                if (SdkCatalogCode.REQUIRED_REASON.equals(policy.policyKind())) {
+                    Set<String> reasons = apiReasons.computeIfAbsent(policy.policyValue(), key -> new LinkedHashSet<>());
+                    reasons.addAll(policy.reasonCodes());
+                }
+            }
         }
 
         StringBuilder xml = new StringBuilder();
@@ -77,17 +107,9 @@ public class ArtifactGenerator {
     private void appendTrackingDomains(StringBuilder xml, List<SdkCatalogModel> sdks) {
         Set<String> domains = new LinkedHashSet<String>();
         for (SdkCatalogModel sdk : sdks) {
-            JsonNode manifest = sdk.getApplePrivacyManifest();
-            if (manifest == null || manifest.isMissingNode()) {
-                continue;
-            }
-            JsonNode trackingDomains = manifest.path("trackingDomains");
-            if (trackingDomains.isArray()) {
-                for (JsonNode item : trackingDomains) {
-                    String domain = item.asText();
-                    if (!domain.isBlank()) {
-                        domains.add(domain.trim().toLowerCase(Locale.ROOT));
-                    }
+            for (Policy policy : sdk.getPolicies()) {
+                if (SdkCatalogCode.TRACKING_DOMAIN.equals(policy.policyKind())) {
+                    domains.add(policy.policyValue().toLowerCase(Locale.ROOT));
                 }
             }
         }
@@ -103,43 +125,19 @@ public class ArtifactGenerator {
         xml.append("  </array>\n");
     }
 
-    private boolean mergeCollectedDataTypes(JsonNode nodes, Map<String, MergedDataType> target) {
-        boolean hasTracking = false;
-        for (JsonNode dt : nodes) {
-            String type = dt.path("type").asText();
-            if (type.isEmpty()) {
+    private boolean mergeCollectedDataTypes(List<Practice> practices, Map<String, MergedDataType> target) {
+        boolean tracking = false;
+        for (Practice practice : practices) {
+            if (!ComplianceEngineConstant.PLATFORM_IOS.equals(practice.platform()) || !practice.collected()) {
                 continue;
             }
-            MergedDataType merged = target.get(type);
-            if (merged == null) {
-                merged = new MergedDataType(type);
-                target.put(type, merged);
-            }
-            boolean linked = dt.path("linked").asBoolean(false);
-            boolean tracking = dt.path("tracking").asBoolean(false);
-            merged.merge(linked, tracking, dt.path("purposes"));
-            if (tracking) {
-                hasTracking = true;
-            }
+            MergedDataType merged = target.computeIfAbsent(practice.dataType(), MergedDataType::new);
+            merged.linked |= Boolean.TRUE.equals(practice.linked());
+            merged.tracking |= Boolean.TRUE.equals(practice.tracking());
+            merged.purposes.addAll(practice.purposes());
+            tracking |= merged.tracking;
         }
-        return hasTracking;
-    }
-
-    private void mergeRequiredReasonApis(JsonNode apis, Map<String, Set<String>> target) {
-        for (JsonNode api : apis) {
-            String category = api.path("category").asText();
-            if (category.isEmpty()) {
-                continue;
-            }
-            Set<String> reasons = target.get(category);
-            if (reasons == null) {
-                reasons = new LinkedHashSet<String>();
-                target.put(category, reasons);
-            }
-            for (JsonNode reason : api.path("reasons")) {
-                reasons.add(reason.asText());
-            }
-        }
+        return tracking;
     }
 
     private void appendCollectedDataTypes(StringBuilder xml, Map<String, MergedDataType> dataTypes) {
@@ -177,31 +175,35 @@ public class ArtifactGenerator {
     }
 
     /** 生成对齐 Play Console 5 列规范的 Data Safety 预填参考清单（导入前请以 Play Console 最新导出模板为准）。 */
-    private String buildGoogleDataSafetyCsv(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
+    private String buildGoogleDataSafetyCsv(ScanFacts request, List<Practice> disclosures) {
         Set<String> collected = new LinkedHashSet<String>();
         Set<String> shared = new LinkedHashSet<String>();
         Set<String> purposes = new LinkedHashSet<String>();
-        for (SdkCatalogModel sdk : sdks) {
-            JsonNode ds = sdk.getGoogleDataSafety();
-            if (ds == null || ds.isMissingNode()) {
+        for (Practice practice : disclosures) {
+            if (!ComplianceEngineConstant.PLATFORM_ANDROID.equals(practice.platform())) {
                 continue;
             }
-            addArrayTexts(ds.path("collected"), collected);
-            addArrayTexts(ds.path("shared"), shared);
-            addArrayTexts(ds.path("purposes"), purposes);
+            if (practice.collected()) {
+                collected.add(practice.dataType());
+            }
+            if (Boolean.TRUE.equals(practice.shared())) {
+                shared.add(practice.dataType());
+            }
+            purposes.addAll(practice.purposes());
         }
 
         StringBuilder csv = new StringBuilder();
         csv.append("Question ID,Response ID,Answer requirement,Question label,Response value\n");
         csv.append("PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA,,REQUIRED,Does your app collect or share any of the required user data types?,")
-                .append(collected.isEmpty() ? "FALSE" : "TRUE").append("\n");
-        boolean encryptedInTransit = !Boolean.TRUE.equals(request.getUsesCleartextTraffic())
-                && !Boolean.TRUE.equals(request.getAtsAllowsArbitraryLoads());
+                .append(collected.isEmpty() && shared.isEmpty() ? "" : "TRUE").append("\n");
+        // 未发现明文配置不能证明所有数据均加密，缺少确证时留给开发者填写。
+        boolean cleartext = Boolean.TRUE.equals(request.getUsesCleartextTraffic())
+                || Boolean.TRUE.equals(request.getAtsAllowsArbitraryLoads());
         csv.append("PSL_DATA_COLLECTION_ENCRYPTED_IN_TRANSIT,,REQUIRED,Is all of the user data collected by your app encrypted in transit?,")
-                .append(encryptedInTransit ? "TRUE" : "FALSE").append("\n");
-        boolean hasAccountDeletion = Boolean.TRUE.equals(request.getHasAccountDeletionFlow());
+                .append(cleartext ? "FALSE" : "").append("\n");
+        Boolean hasAccountDeletion = request.getHasAccountDeletionFlow();
         csv.append("PSL_DATA_COLLECTION_USER_REQUEST_DELETE,,OPTIONAL,Do you provide a way for users to request that their data is deleted?,")
-                .append(hasAccountDeletion ? "TRUE" : "FALSE").append("\n");
+                .append(hasAccountDeletion == null ? "" : hasAccountDeletion.toString().toUpperCase(Locale.ROOT)).append("\n");
         for (String dataType : collected) {
             csv.append("PSL_DATA_TYPE_COLLECTED,").append(dataType)
                     .append(",MULTIPLE_CHOICE,Collected data type: ").append(dataType).append(",TRUE\n");
@@ -217,18 +219,7 @@ public class ArtifactGenerator {
         return csv.toString();
     }
 
-    private void addArrayTexts(JsonNode arrayNode, Set<String> target) {
-        if (arrayNode != null && arrayNode.isArray()) {
-            for (JsonNode item : arrayNode) {
-                String text = item.asText();
-                if (!text.isEmpty()) {
-                    target.add(text);
-                }
-            }
-        }
-    }
-
-    private String buildMissingSkAdNetworkXml(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
+    private String buildMissingSkAdNetworkXml(ScanFacts request, List<SdkCatalogModel> sdks) {
         Set<String> existing = new LinkedHashSet<String>();
         if (request.getSkadnetworkIds() != null) {
             for (String id : request.getSkadnetworkIds()) {
@@ -239,10 +230,11 @@ public class ArtifactGenerator {
         }
         Set<String> missing = new LinkedHashSet<String>();
         for (SdkCatalogModel sdk : sdks) {
-            if (sdk.getSkadnetworkIds() == null) {
-                continue;
-            }
-            for (String requiredId : sdk.getSkadnetworkIds()) {
+            for (Policy policy : sdk.getPolicies()) {
+                if (!SdkCatalogCode.SKADNETWORK.equals(policy.policyKind())) {
+                    continue;
+                }
+                String requiredId = policy.policyValue();
                 if (!existing.contains(requiredId.toLowerCase(Locale.ROOT))) {
                     missing.add(requiredId);
                 }
@@ -272,7 +264,7 @@ public class ArtifactGenerator {
                 .replace("'", "&apos;");
     }
 
-    private String buildReviewerNotes(ScanRequestDTO request, List<SdkCatalogModel> sdks) {
+    private String buildReviewerNotes(ScanFacts request, List<SdkCatalogModel> sdks) {
         StringBuilder notes = new StringBuilder();
         notes.append("=== Notes for App Review (Pre-flight Template) ===\n");
         notes.append("App Identifier: ").append(request.getAppIdentifier()).append("\n");
@@ -301,23 +293,6 @@ public class ArtifactGenerator {
 
         private MergedDataType(String type) {
             this.type = type;
-        }
-
-        private void merge(boolean linkedFlag, boolean trackingFlag, JsonNode purposeNodes) {
-            if (linkedFlag) {
-                this.linked = true;
-            }
-            if (trackingFlag) {
-                this.tracking = true;
-            }
-            if (purposeNodes != null && purposeNodes.isArray()) {
-                for (JsonNode purpose : purposeNodes) {
-                    String text = purpose.asText();
-                    if (!text.isEmpty()) {
-                        this.purposes.add(text);
-                    }
-                }
-            }
         }
     }
 }

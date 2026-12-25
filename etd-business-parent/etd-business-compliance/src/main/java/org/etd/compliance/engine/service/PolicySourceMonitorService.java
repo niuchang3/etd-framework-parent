@@ -1,197 +1,158 @@
 package org.etd.compliance.engine.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.io.ByteArrayOutputStream;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.etd.compliance.engine.config.ComplianceProbeProperties;
-import org.etd.compliance.engine.controller.vo.PolicySourceCheckResultVO;
+import org.etd.compliance.engine.core.PolicyDocument;
 import org.etd.compliance.engine.entity.CompliancePolicySourceEntity;
 import org.etd.compliance.engine.mapper.CompliancePolicySourceMapper;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.etd.compliance.engine.model.PolicyCheck;
+import org.etd.compliance.engine.model.PolicyFetch;
+import org.etd.framework.common.core.constants.BasicConstant;
 import org.springframework.stereotype.Service;
 
-/** 官方政策与 SDK 文档变更自动巡检服务：定时抓取、SHA-256 Hash 比对与变更告警。 */
-@Slf4j
+/** 只访问管理员已授权的 HTTPS 文档。抓取在事务之外完成，禁止自动跳到其他文档。 */
 @Service
 @RequiredArgsConstructor
 public class PolicySourceMonitorService {
-
-    private static final int MAX_REDIRECT_HOPS = 8;
-    private static final int BUFFER_SIZE = 4096;
-    private static final int MIN_BODY_BYTES = 262144;
+    private static final int MAX_REDIRECT_HOPS = 4;
     private static final String USER_AGENT = "ETD-Compliance-PolicyMonitor/1.0";
-
-    private final CompliancePolicySourceMapper policySourceMapper;
     private final ComplianceProbeProperties probeProperties;
 
-    /** 每日凌晨 04:00 自动巡检全部启用中的官方政策源。 */
-    @Scheduled(cron = "0 0 4 * * ?")
-    public void scheduledCheckAllSources() {
-        List<PolicySourceCheckResultVO> results = checkAllSources();
-        int changedCount = 0;
-        for (PolicySourceCheckResultVO item : results) {
-            if (item.isChanged()) {
-                changedCount++;
+    private final CompliancePolicySourceMapper sources;
+
+    /** 仅返回启用且有明确巡检授权的地址。 */
+    public List<CompliancePolicySourceEntity> listPolicySources() {
+        LambdaQueryWrapper<CompliancePolicySourceEntity> query = new LambdaQueryWrapper<>();
+        query.eq(CompliancePolicySourceEntity::getDataStatus, BasicConstant.DataStatus.ENABLED_CODE);
+        query.eq(CompliancePolicySourceEntity::getMonitorEnabled, true);
+        query.orderByAsc(CompliancePolicySourceEntity::getId);
+        return sources.selectList(query);
+    }
+
+    /** 以抓取前的修订和授权条件作并发校验，失败时保留上一次成功摘要。 */
+    public boolean updateResult(CompliancePolicySourceEntity source, PolicyFetch fetch, PolicyCheck result) {
+        LambdaUpdateWrapper<CompliancePolicySourceEntity> update = new LambdaUpdateWrapper<>();
+        update.eq(CompliancePolicySourceEntity::getId, source.getId())
+                .eq(CompliancePolicySourceEntity::getDataStatus, BasicConstant.DataStatus.ENABLED_CODE)
+                .eq(CompliancePolicySourceEntity::getMonitorEnabled, true)
+                .eq(CompliancePolicySourceEntity::getSourceCode, source.getSourceCode())
+                .eq(CompliancePolicySourceEntity::getSourceUrl, source.getSourceUrl())
+                .eq(CompliancePolicySourceEntity::getSourceType, source.getSourceType())
+                .eq(CompliancePolicySourceEntity::getOfficial, source.getOfficial())
+                .eq(CompliancePolicySourceEntity::getVersion, source.getVersion())
+                .set(CompliancePolicySourceEntity::getVersion, source.getVersion() + 1)
+                .set(CompliancePolicySourceEntity::getLastCheckedAt, result.checkedAt())
+                .set(CompliancePolicySourceEntity::getLastHttpStatus, fetch.status())
+                .set(CompliancePolicySourceEntity::getLastError, fetch.error())
+                .set(CompliancePolicySourceEntity::getLastResolvedUrl, fetch.url());
+        if (source.getOfficial()) {
+            update.eq(CompliancePolicySourceEntity::getMonitorTitle, source.getMonitorTitle());
+        }
+        if (fetch.error() == null) {
+            update.set(CompliancePolicySourceEntity::getLastContentHash, result.currentHash());
+            if (result.changed() || result.baselineInitialized()) {
+                update.set(CompliancePolicySourceEntity::getLastChangedAt, result.changed() ? result.checkedAt() : null);
             }
         }
-        log.info("Scheduled policy source monitor completed: checked={}, changed={}",
-                results.size(), changedCount);
+        return sources.update(null, update) == 1;
     }
 
-    /** 查询全部官方政策监控源。 */
-    public List<CompliancePolicySourceEntity> listPolicySources() {
-        LambdaQueryWrapper<CompliancePolicySourceEntity> query =
-                new LambdaQueryWrapper<CompliancePolicySourceEntity>();
-        query.orderByAsc(CompliancePolicySourceEntity::getId);
-        return policySourceMapper.selectList(query);
-    }
-
-    /** 立即巡检全部官方政策源，并发抓取后按顺序更新 last_checked_at / last_content_hash / last_changed_at。 */
-    public List<PolicySourceCheckResultVO> checkAllSources() {
-        List<CompliancePolicySourceEntity> sources = listPolicySources();
-        List<FetchOutcome> outcomes = fetchAllConcurrently(sources);
-        List<PolicySourceCheckResultVO> results = new ArrayList<PolicySourceCheckResultVO>(sources.size());
-        for (int index = 0; index < sources.size(); index++) {
-            CompliancePolicySourceEntity source = sources.get(index);
-            FetchOutcome fetched = outcomes.get(index);
-            PolicySourceCheckResultVO result = applyCheckOutcome(source, fetched);
-            results.add(result);
-        }
-        return results;
-    }
-
-    private List<FetchOutcome> fetchAllConcurrently(List<CompliancePolicySourceEntity> sources) {
-        List<Future<FetchOutcome>> futures = new ArrayList<Future<FetchOutcome>>(sources.size());
+    /** 并发巡检，按传入的授权来源顺序返回，单个网络错误不影响其他来源。 */
+    public List<PolicyFetch> fetchSourceList(List<CompliancePolicySourceEntity> sources) {
+        List<Future<PolicyFetch>> futures = new ArrayList<Future<PolicyFetch>>(sources.size());
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (CompliancePolicySourceEntity source : sources) {
-                String targetUrl = source.getSourceUrl();
-                Callable<FetchOutcome> fetchTask = () -> fetchPublicUrl(targetUrl);
-                Future<FetchOutcome> future = executor.submit(fetchTask);
+                Future<PolicyFetch> future = executor.submit(() -> fetchPublicUrl(source));
                 futures.add(future);
             }
-            return collectFetchOutcomes(futures);
+            return collectResults(futures);
         }
     }
 
-    private List<FetchOutcome> collectFetchOutcomes(List<Future<FetchOutcome>> futures) {
-        List<FetchOutcome> outcomes = new ArrayList<FetchOutcome>(futures.size());
-        for (Future<FetchOutcome> future : futures) {
+    private List<PolicyFetch> collectResults(List<Future<PolicyFetch>> futures) {
+        List<PolicyFetch> outcomes = new ArrayList<PolicyFetch>(futures.size());
+        for (Future<PolicyFetch> future : futures) {
             try {
-                FetchOutcome outcome = future.get();
+                PolicyFetch outcome = future.get();
                 outcomes.add(outcome);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                FetchOutcome interruptedOutcome = new FetchOutcome(0, null, "Policy source fetch interrupted");
+                PolicyFetch interruptedOutcome = new PolicyFetch(0, null, null, "巡检中断");
                 outcomes.add(interruptedOutcome);
             } catch (Exception ex) {
-                FetchOutcome errorOutcome = new FetchOutcome(0, null, ex.getMessage());
+                PolicyFetch errorOutcome = new PolicyFetch(0, null, null, "巡检执行异常");
                 outcomes.add(errorOutcome);
             }
         }
         return outcomes;
     }
 
-    private PolicySourceCheckResultVO applyCheckOutcome(
-            CompliancePolicySourceEntity source, FetchOutcome fetched) {
-        Instant now = Instant.now();
-        PolicySourceCheckResultVO vo = new PolicySourceCheckResultVO();
-        vo.setSourceCode(source.getSourceCode());
-        vo.setPlatform(source.getPlatform());
-        vo.setSourceUrl(source.getSourceUrl());
-        vo.setPreviousHash(source.getLastContentHash());
-        vo.setCheckedAt(now);
-        vo.setHttpStatus(fetched.statusCode);
-        if (fetched.error != null || fetched.body == null) {
-            vo.setErrorMessage(fetched.error != null ? fetched.error : "HTTP " + fetched.statusCode);
-            source.setLastCheckedAt(now);
-            policySourceMapper.updateById(source);
-            return vo;
-        }
-        updateSourceHash(source, vo, fetched.body, now);
-        source.setLastCheckedAt(now);
-        policySourceMapper.updateById(source);
-        return vo;
-    }
-
-    private void updateSourceHash(
-            CompliancePolicySourceEntity source,
-            PolicySourceCheckResultVO vo,
-            String responseBody,
-            Instant checkedAt) {
-        String normalized = normalizeHtmlForHash(responseBody);
-        String currentHash = sha256Hex(normalized);
-        vo.setCurrentHash(currentHash);
-        String previousHash = source.getLastContentHash();
-        if (previousHash == null || previousHash.isBlank()) {
-            vo.setBaselineInitialized(true);
-            source.setLastContentHash(currentHash);
-            return;
-        }
-        if (!previousHash.equals(currentHash)) {
-            vo.setChanged(true);
-            source.setLastContentHash(currentHash);
-            source.setLastChangedAt(checkedAt);
-            log.warn("POLICY SOURCE CHANGED [{} | {}]: {} (oldHash={}, newHash={})",
-                    source.getPlatform(), source.getSourceCode(), source.getSourceUrl(),
-                    previousHash, currentHash);
-        }
-    }
-
-    private FetchOutcome fetchPublicUrl(String rawUrl) {
-        String currentUrl = rawUrl;
-        for (int redirectCount = 0; redirectCount <= MAX_REDIRECT_HOPS; redirectCount++) {
+    private PolicyFetch fetchPublicUrl(CompliancePolicySourceEntity source) {
+        String current = source.getSourceUrl();
+        for (int hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
             HttpURLConnection conn = null;
+            int status = 0;
             try {
-                URI uri = URI.create(currentUrl);
-                if (!isHttpPublicUri(uri)) {
-                    return new FetchOutcome(0, null, "Blocked non-public or invalid redirect host");
+                URI uri = URI.create(current);
+                if (!isHttpPublicUri(uri) || !PolicyDocument.sameDocument(source.getSourceUrl(), current)) {
+                    return new PolicyFetch(status, current, null, "非授权公开地址");
                 }
                 conn = openConnection(uri);
-                int status = conn.getResponseCode();
-                if (isRedirectStatus(status)) {
-                    String nextUrl = resolveRedirectUrl(uri, conn.getHeaderField("Location"));
-                    if (nextUrl == null) {
-                        return new FetchOutcome(status, null, "Redirect without Location");
-                    }
-                    currentUrl = nextUrl;
-                    continue;
+                status = conn.getResponseCode();
+                if (!isRedirectStatus(status)) {
+                    return readDocument(conn, status, current, source);
                 }
-                if (status < 200 || status >= 300) {
-                    return new FetchOutcome(status, null, "HTTP " + status);
+                String next = resolveRedirectUrl(uri, conn.getHeaderField("Location"));
+                if (next == null || !PolicyDocument.sameDocument(current, next)) {
+                    return new PolicyFetch(status, current, null, "重定向到其他文档，请核对并更新授权地址");
                 }
-                String body = readBoundedBody(conn.getInputStream());
-                return new FetchOutcome(status, body, null);
+                current = next;
             } catch (Exception ex) {
-                return new FetchOutcome(0, null, ex.getMessage());
+                return new PolicyFetch(status, current, null, "连接或读取失败，请核对网络及地址");
             } finally {
                 if (conn != null) {
                     conn.disconnect();
                 }
             }
         }
-        return new FetchOutcome(0, null, "Too many redirects");
+        return new PolicyFetch(0, current, null, "重定向次数超限");
+    }
+
+    private PolicyFetch readDocument(HttpURLConnection conn, int status, String url,
+            CompliancePolicySourceEntity source) throws Exception {
+        if (status != HttpURLConnection.HTTP_OK) {
+            return new PolicyFetch(status, url, null, "HTTP " + status);
+        }
+        int limit = probeProperties.getPolicyMaxBodyBytes();
+        try (InputStream stream = conn.getInputStream()) {
+            byte[] bytes = stream.readNBytes(limit + 1);
+            long length = conn.getContentLengthLong();
+            if (bytes.length > limit || (length >= 0 && length != bytes.length)) {
+                return new PolicyFetch(status, url, null, "正文超限或传输不完整");
+            }
+            String raw = new String(bytes, StandardCharsets.UTF_8);
+            String text = PolicyDocument.extract(source.getSourceType(), raw, source.getMonitorTitle());
+            return new PolicyFetch(status, url, text, null);
+        } catch (IllegalArgumentException ex) {
+            return new PolicyFetch(status, url, null, ex.getMessage());
+        }
     }
 
     private boolean isHttpPublicUri(URI uri) {
-        String scheme = uri.getScheme();
-        String host = uri.getHost();
-        boolean validScheme = "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
-        return validScheme && host != null && isPublicHostSafe(host);
+        return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null
+                && (uri.getPort() == -1 || uri.getPort() == 443) && isPublicHostSafe(uri.getHost());
     }
 
     private HttpURLConnection openConnection(URI uri) throws Exception {
@@ -201,6 +162,7 @@ public class PolicySourceMonitorService {
         conn.setConnectTimeout(probeProperties.getConnectTimeoutMs());
         conn.setReadTimeout(probeProperties.getReadTimeoutMs());
         conn.setRequestProperty("User-Agent", USER_AGENT);
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
         return conn;
     }
 
@@ -233,53 +195,6 @@ public class PolicySourceMonitorService {
             return true;
         } catch (Exception ex) {
             return false;
-        }
-    }
-
-    private String readBoundedBody(InputStream inputStream) throws Exception {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[BUFFER_SIZE];
-        int total = 0;
-        int limit = Math.max(probeProperties.getMaxBodyBytes(), MIN_BODY_BYTES);
-        int read;
-        while ((read = inputStream.read(buffer)) != -1) {
-            int remaining = limit - total;
-            if (remaining <= 0) {
-                break;
-            }
-            int toWrite = Math.min(read, remaining);
-            output.write(buffer, 0, toWrite);
-            total += toWrite;
-        }
-        return output.toString(StandardCharsets.UTF_8);
-    }
-
-    /** 去除动态 nonce/空白波动，仅对稳定正文计算 SHA-256。 */
-    private String normalizeHtmlForHash(String raw) {
-        String withoutScripts = raw.replaceAll("(?is)<script[^>]*>.*?</script>", " ");
-        String withoutTags = withoutScripts.replaceAll("(?is)<[^>]+>", " ");
-        return withoutTags.replaceAll("\\s+", " ").trim();
-    }
-
-    private String sha256Hex(String text) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(text.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (Exception ex) {
-            return String.valueOf(text.hashCode());
-        }
-    }
-
-    private static final class FetchOutcome {
-        private final int statusCode;
-        private final String body;
-        private final String error;
-
-        private FetchOutcome(int statusCode, String body, String error) {
-            this.statusCode = statusCode;
-            this.body = body;
-            this.error = error;
         }
     }
 }
